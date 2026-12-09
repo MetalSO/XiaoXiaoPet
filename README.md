@@ -38,6 +38,24 @@ npm run dev
 启动后，笑笑就会出现在桌面上。把她挪到顺眼的位置，然后开始你的桌面饲养生活。
 
 
+## 添加角色动作
+
+在 `assets/pets/xiaoxiao/actions/` 下为动作建立目录，放入画布大小一致、角色位置对齐的透明 PNG。编辑同一角色的 `manifest.json`，例如把点击绑定到三帧挥手动画：
+
+```json
+{
+  "actions": {
+    "wave": {
+      "frames": ["actions/wave/1.png", "actions/wave/2.png", "actions/wave/3.png"],
+      "fps": 9,
+      "loop": false
+    }
+  },
+  "on": { "click": "wave" }
+}
+```
+
+将示例字段合并到已有配置中即可。帧按列表顺序播放，可以重复使用；拖动期间循环播放的动作绑定到 `drag`，设置 `loop: true`。拖动结束或取消后回到待机。未绑定动作或缺少动作帧时使用原有互动。使用 `npm run dev` 预览，使用 `npm run dist` 生成包含素材的 Windows 便携版。
 
 **喜欢的话可以给我点点star**  
 : P

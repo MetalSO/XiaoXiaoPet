@@ -1,6 +1,6 @@
 {
   "name": "xiaoxiao-desktop-pet",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "笑笑桌宠首版：透明桌面窗口、单图轻动画、拖拽和气泡互动。",
   "main": "out/main/main.js",
   "author": "",
@@ -47,6 +47,7 @@
       }
     ],
     "win": {
+      "icon": "assets/icons/app.ico",
       "target": "portable"
     }
   }

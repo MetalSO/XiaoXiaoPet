@@ -17,6 +17,8 @@ export type PetManifest = {
   image: string;
   defaultScale: number;
   bubbleLines: string[];
+  actions?: Record<string, { frames: string[]; fps: number; loop: boolean }>;
+  on?: Partial<Record<'click' | 'drag', string>>;
   idleActions: Array<'nod' | 'stretch' | 'shake' | 'talk'>;
 };
 

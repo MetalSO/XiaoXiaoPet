@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactElement } from 'react';
 import 'pixi.js/unsafe-eval';
-import { Application, Assets, Container, Sprite } from 'pixi.js';
+import { Application, Assets, Container, Sprite, Texture } from 'pixi.js';
 import type { PetConfig, PetManifest, PointerScreenPoint } from '../../shared/types';
 import {
   getPetPose,
@@ -45,6 +45,15 @@ export function PetCanvas({ config, manifest, onSpeak }: PetCanvasProps): ReactE
     let app: Application | null = null;
     let petContainer: Container | null = null;
     let sprite: Sprite | null = null;
+    let idleTexture: Texture;
+    const clips = new Map<string, { frames: Texture[]; fps: number; loop: boolean }>();
+    let playback: { clip: NonNullable<ReturnType<typeof clips.get>>; start: number } | null = null;
+
+    function play(event: 'click' | 'drag'): void {
+      const clip = clips.get(manifest.on?.[event] ?? '');
+      playback = clip ? { clip, start: performance.now() } : null;
+    }
+
     let startTime = performance.now();
     let clickStartedAt: number | null = null;
     let timedAction: TimedAction | null = null;
@@ -56,6 +65,7 @@ export function PetCanvas({ config, manifest, onSpeak }: PetCanvasProps): ReactE
       dragging: boolean;
     } | null = null;
     let dragTilt = 0;
+    let lastDragX = 0;
 
     async function setup(): Promise<void> {
       app = new Application();
@@ -87,8 +97,18 @@ export function PetCanvas({ config, manifest, onSpeak }: PetCanvasProps): ReactE
       petContainer.addChild(sprite);
       app.stage.addChild(petContainer);
 
+      idleTexture = texture;
       sizePet();
       app.ticker.add(tick);
+      await Promise.all(Object.entries(manifest.actions ?? {}).map(async ([name, action]) => {
+        if (!action.frames.length || action.frames.some(path => !path) || !(action.fps > 0)) return;
+        try {
+          const frames = await Promise.all(action.frames.map(path => Assets.load<Texture>(path)));
+          if (!destroyed) clips.set(name, { ...action, frames });
+        } catch (error) {
+          console.warn('Could not load pet action', name, error);
+        }
+      }));
     }
 
     function sizePet(): void {
@@ -117,13 +137,26 @@ export function PetCanvas({ config, manifest, onSpeak }: PetCanvasProps): ReactE
         timedAction = null;
       }
 
-      if (!pointerDown && !timedAction && now >= nextActionAt) {
+      if (!playback && !pointerDown && !timedAction && now >= nextActionAt) {
         timedAction = chooseTimedAction(manifest.idleActions, now);
         nextActionAt = now + randomBetween(9000, 16000);
 
         if (timedAction.type === 'talk') {
           onSpeakRef.current();
         }
+      }
+
+      let texture = idleTexture;
+      if (playback) {
+        const { clip, start } = playback;
+        const frame = Math.floor((now - start) * clip.fps / 1000);
+        if (clip.loop || frame < clip.frames.length) texture = clip.frames[frame % clip.frames.length];
+        else if (pointerDown?.dragging) texture = clip.frames[clip.frames.length - 1];
+        else playback = null;
+      }
+      if (sprite && sprite.texture !== texture) {
+        sprite.texture = texture;
+        sizePet();
       }
 
       const pose = getPetPose({
@@ -134,7 +167,13 @@ export function PetCanvas({ config, manifest, onSpeak }: PetCanvasProps): ReactE
         timedAction
       });
 
-      petContainer.y = app.screen.height - BOTTOM_PADDING + pose.yOffset;
+      const held = pointerDown?.dragging && playback;
+      const height = sprite ? sprite.height : 0;
+      // Rotate the hanging body about the back collar instead of the feet.
+      const pivotY = held ? -height * 0.84 : 0;
+      petContainer.pivot.y = pivotY;
+      petContainer.y = app.screen.height - BOTTOM_PADDING + pivotY + (held ? -6 : pose.yOffset);
+      dragTilt *= Math.exp(-app.ticker.deltaMS / 160);
       petContainer.rotation = pose.rotation;
       petContainer.scale.set(pose.scaleX, pose.scaleY);
     }
@@ -144,6 +183,7 @@ export function PetCanvas({ config, manifest, onSpeak }: PetCanvasProps): ReactE
         return;
       }
 
+      lastDragX = event.screenX;
       pointerDown = {
         x: event.clientX,
         y: event.clientY,
@@ -163,12 +203,15 @@ export function PetCanvas({ config, manifest, onSpeak }: PetCanvasProps): ReactE
       const deltaY = event.clientY - pointerDown.y;
       const distance = Math.hypot(deltaX, deltaY);
 
-      if (distance > CLICK_MOVE_LIMIT) {
+      if (!pointerDown.dragging && distance > CLICK_MOVE_LIMIT) {
+        play('drag');
+        timedAction = null;
         pointerDown.dragging = true;
       }
 
       if (pointerDown.dragging) {
-        dragTilt = clamp(deltaX / 520, -0.13, 0.13);
+        dragTilt = clamp(dragTilt + (event.screenX - lastDragX) / 480, -0.10, 0.10);
+        lastDragX = event.screenX;
         window.desktopPet?.dragMove(toScreenPoint(event));
       }
     }
@@ -179,12 +222,14 @@ export function PetCanvas({ config, manifest, onSpeak }: PetCanvasProps): ReactE
       }
 
       const wasDragging = pointerDown.dragging;
+      playback = null;
       pointerDown = null;
       dragTilt = 0;
       window.desktopPet?.endDrag();
 
       if (!wasDragging) {
-        clickStartedAt = performance.now();
+        play('click');
+        clickStartedAt = playback ? null : performance.now();
         timedAction = null;
         onSpeakRef.current();
       }
@@ -195,6 +240,7 @@ export function PetCanvas({ config, manifest, onSpeak }: PetCanvasProps): ReactE
     }
 
     function handlePointerCancel(event: PointerEvent): void {
+      playback = null;
       pointerDown = null;
       dragTilt = 0;
       window.desktopPet?.endDrag();

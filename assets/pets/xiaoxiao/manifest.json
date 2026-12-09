@@ -11,5 +11,24 @@
     "站岗中，精神很好。",
     "刚才是不是有人在叫我？"
   ],
-  "idleActions": ["nod", "stretch", "shake", "talk"]
+  "idleActions": [
+    "nod",
+    "stretch",
+    "shake",
+    "talk"
+  ],
+  "actions": {
+    "dangle": {
+      "frames": [
+        "actions/dangle/1.png",
+        "actions/dangle/2.png",
+        "actions/dangle/3.png"
+      ],
+      "fps": 18,
+      "loop": false
+    }
+  },
+  "on": {
+    "drag": "dangle"
+  }
 }
