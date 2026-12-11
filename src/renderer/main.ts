@@ -5,27 +5,58 @@ import { getPose } from './pet/petAnimator';
 const host = document.querySelector<HTMLElement>('#pet')!;
 const sprite = document.querySelector<HTMLImageElement>('#sprite')!;
 const bubble = document.querySelector<HTMLElement>('.speech-bubble')!;
+const caption = bubble.querySelector('span')!;
 const api = window.desktopPet;
 host.setAttribute('aria-label', pet.name + '桌宠');
 bubble.setAttribute('aria-label', pet.name + '说');
 sprite.src = pet.image;
+const editor = document.querySelector<HTMLDialogElement>('#bubble-editor')!;
+const input = document.querySelector<HTMLTextAreaElement>('#bubble-text')!;
+let bubbleText = '';
+let lines = pet.bubbleLines;
+api?.onEditLines(() => {
+  input.value = bubbleText;
+  editor.returnValue = '';
+  editor.showModal();
+  api.setPassThrough(false);
+  passThrough = false;
+});
+editor.onclose = () => {
+  nextWalk = performance.now() + 30000;
+  if (editor.returnValue === 'save') api?.saveBubbleText(input.value.trim());
+};
 let bubbleTimer = 0;
-function speak() {
-  const line = pet.bubbleLines[Math.floor(Math.random() * pet.bubbleLines.length)];
+function speak(line = lines[Math.floor(Math.random() * lines.length)]) {
   if (!line) return;
-  bubble.textContent = line;
+  caption.textContent = line;
   bubble.hidden = false;
   clearTimeout(bubbleTimer);
   bubbleTimer = window.setTimeout(() => { bubble.hidden = true; }, 3200);
 }
 
-function resize(scale: number) {
-  sprite.style.height = `min(calc(100vh - 86px), ${420 * scale}px)`;
+function applyConfig(config: import('../shared/types').PetConfig) {
+  const { scale } = config;
+  roam = config.roam;
+  bubbleText = config.bubbleText;
+  const custom = bubbleText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  lines = custom.length ? custom : pet.bubbleLines;
+  host.style.setProperty('--sprite-height', `min(calc(100vh - 86px), ${420 * scale}px)`);
 }
+let roam = false;
+let nextWalk = performance.now() + 30000;
+let lastStep = 0;
+let activity: 'eat' | 'sleep' | undefined;
+let mealEnd = 0;
+api?.onActivity(value => {
+  activity = value;
+  clip = undefined;
+  mealEnd = performance.now() + 4200;
+  speak(value === 'eat' ? '🍚 开饭啦！' : '💤 晚安……');
+});
 let receivedUpdate = false;
-void api?.getConfig().then(config => { if (!receivedUpdate) resize(config.scale); }).catch(console.error);
-api?.onConfigChanged(config => { receivedUpdate = true; resize(config.scale); });
-document.oncontextmenu = event => { event.preventDefault(); api?.showContextMenu(); };
+void api?.getConfig().then(config => { if (!receivedUpdate) applyConfig(config); }).catch(console.error);
+api?.onConfigChanged(config => { receivedUpdate = true; applyConfig(config); });
+document.oncontextmenu = event => { if (editor.open) return; event.preventDefault(); nextWalk = performance.now() + 30000; api?.showContextMenu(); };
 
 type Clip = NonNullable<typeof pet.actions>[string];
 const clips = new Map<string, Clip>();
@@ -46,8 +77,6 @@ let clipStart = 0;
 let clickStart = -Infinity;
 let pointer: { id: number; x: number; y: number } | undefined;
 let dragging = false;
-let tilt = 0;
-let lastX = 0;
 // Use the idle silhouette as a stable target while individual action frames move.
 const mask = document.createElement('canvas');
 mask.width = mask.height = 96;
@@ -62,24 +91,35 @@ silhouette.onload = () => {
 silhouette.src = pet.image;
 let passThrough: boolean | undefined;
 function updateHit(x: number, y: number) {
-  const rect = sprite.getBoundingClientRect();
-  const u = Math.floor((x - rect.left) * mask.width / rect.width);
-  const v = Math.floor((y - rect.top) * mask.height / rect.height);
+  // CSS positions the untransformed sprite at 50% and rotates around its bottom center.
+  const width = sprite.offsetWidth, height = sprite.offsetHeight;
+  const originX = width / 2;
+  const matrix = new DOMMatrix(getComputedStyle(sprite).transform);
+  const local = matrix.inverse().transformPoint(new DOMPoint(
+    x - host.clientWidth / 2 - originX, y - sprite.offsetTop - height));
+  const u = Math.floor((local.x + originX) * mask.width / width);
+  const v = Math.floor((local.y + height) * mask.height / height);
   const hit = u >= 0 && u < mask.width && v >= 0 && v < mask.height &&
     (!pixels || pixels[(v * mask.width + u) * 4 + 3] >= 24);
-  const ignore = !pointer && !hit;
+  const ignore = !editor.open && !pointer && !hit;
   if (ignore !== passThrough) api?.setPassThrough(ignore);
   passThrough = ignore;
   return hit;
 }
 // Electron forwards mousemove while the native window is ignoring clicks.
-window.addEventListener('mousemove', e => updateHit(e.clientX, e.clientY));
+let cursor: { x: number; y: number } | undefined;
+api?.onCursorMoved(point => { cursor = point; });
+window.addEventListener('mousemove', e => {
+  cursor = { x: e.screenX, y: e.screenY };
+  updateHit(e.clientX, e.clientY);
+});
 host.onpointerdown = e => {
   if (e.button !== 0 || pointer || !updateHit(e.clientX, e.clientY)) return;
+  activity = undefined;
+  nextWalk = performance.now() + 30000;
   host.setPointerCapture(e.pointerId);
   pointer = { id: e.pointerId, x: e.screenX, y: e.screenY };
-  lastX = e.screenX;
-  api?.startDrag({ screenX: e.screenX, screenY: e.screenY });
+  api?.startDrag(e.clientX, e.clientY);
 };
 host.onpointermove = e => {
   if (!pointer || pointer.id !== e.pointerId) return;
@@ -88,16 +128,17 @@ host.onpointermove = e => {
     dragging = true;
     actionStart = -Infinity;
     play('drag');
+    api?.trackDrag();
   }
-  tilt = Math.max(-0.1, Math.min(0.1, tilt + (e.screenX - lastX) / 480));
-  lastX = e.screenX;
-  api?.dragMove({ screenX: e.screenX, screenY: e.screenY });
 };
 host.onpointerup = host.onpointercancel = host.onlostpointercapture = (e: PointerEvent) => {
   if (pointer?.id !== e.pointerId) return;
+  if (dragging && api?.nativeMove) return;
   pointer = undefined;
+  nextWalk = performance.now() + 30000;
   clip = undefined;
-  api?.endDrag();
+  if (e.type === 'pointerup') api?.endDrag(e.screenX, e.screenY);
+  else api?.endDrag();
   if (!dragging && e.type === 'pointerup') {
     play('click');
     clickStart = clip ? -Infinity : performance.now();
@@ -105,16 +146,32 @@ host.onpointerup = host.onpointercancel = host.onlostpointercapture = (e: Pointe
     speak();
   }
   dragging = false;
-  tilt = 0;
   updateHit(e.clientX, e.clientY);
 };
+api?.onNativeMoveEnded(() => {
+  if (pointer && host.hasPointerCapture(pointer.id)) host.releasePointerCapture(pointer.id);
+  pointer = undefined;
+  dragging = false;
+  clip = undefined;
+  nextWalk = performance.now() + 30000;
+});
 
 let previous = performance.now();
 let nextAction = previous + 7000 + Math.random() * 5000;
 let actionStart = -Infinity;
 let action: typeof pet.idleActions[number] = 'nod';
 function animate(now: number) {
-  if (!clip && !pointer && now >= nextAction) {
+  if (activity === 'eat' && now >= mealEnd) {
+    activity = undefined;
+    nextWalk = now + 30000;
+  }
+  const walking = !editor.open && roam && !pointer && !activity && now >= nextWalk;
+  if (walking && now - lastStep >= 50) {
+    api?.walk();
+    lastStep = now;
+    if (now - nextWalk >= 3500) nextWalk = now + 5000 + Math.random() * 7000;
+  }
+  if (!editor.open && !activity && !walking && !clip && !pointer && now >= nextAction) {
     action = pet.idleActions[Math.floor(Math.random() * pet.idleActions.length)] ?? 'nod';
     actionStart = now;
     nextAction = now + 9000 + Math.random() * 7000;
@@ -123,17 +180,16 @@ function animate(now: number) {
   let frame = pet.image;
   if (clip) {
     const index = Math.floor(Math.max(0, now - clipStart) * clip.fps / 1000);
-    if (clip.loop) frame = clip.frames[index % clip.frames.length];
+    if (clip.loop && dragging) frame = clip.frames[index % clip.frames.length];
     else if (index < clip.frames.length || dragging) frame = clip.frames[Math.min(index, clip.frames.length - 1)];
     else clip = undefined;
   }
   if (sprite.getAttribute('src') !== frame) sprite.src = frame;
-  const { y, rotation, sx, sy } = getPose(now, clickStart, actionStart, action, tilt);
-  const held = dragging && clip;
-  sprite.style.transformOrigin = held ? '50% 16%' : '50% 100%';
-  sprite.style.transform = `translate(-50%, ${held ? -6 : y}px) rotate(${rotation}rad) scale(${sx}, ${sy})`;
-  tilt *= Math.exp(-(now - previous) / 160);
-  previous = now;
+  const { y, rotation, sx, sy } = getPose(now, clickStart, actionStart, action, 0);
+  if (activity === 'sleep') sprite.style.transform = `translateX(-50%) rotate(-8deg) scaleY(${0.90 + 0.01 * Math.sin(now / 850)})`;
+  else if (activity === 'eat') sprite.style.transform = `translateX(-50%) scaleY(${0.96 + 0.035 * Math.sin(now / 140)})`;
+  else if (!pointer) sprite.style.transform = `translate(-50%, ${walking ? -Math.abs(Math.sin(now / 150)) * 5 : y}px) rotate(${rotation}rad) scale(${sx}, ${sy})`;
+  if (cursor && !pointer) updateHit(cursor.x - window.screenX, cursor.y - window.screenY);
   animationId = requestAnimationFrame(animate);
 }
 let animationId = 0;
@@ -146,13 +202,15 @@ function syncVisibility() {
     }
     pointer = undefined;
     dragging = false;
-    tilt = 0;
     clip = undefined;
     bubble.hidden = true;
     clearTimeout(bubbleTimer);
     return;
   }
+  cursor = undefined;
+  void api?.getCursor().then(point => { cursor ??= point; }).catch(console.warn);
   previous = performance.now();
+  nextWalk = previous + 30000;
   nextAction = previous + 7000 + Math.random() * 5000;
   animationId = requestAnimationFrame(animate);
 }

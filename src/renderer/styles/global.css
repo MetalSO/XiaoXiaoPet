@@ -1,14 +1,22 @@
 html, body { margin: 0; overflow: hidden; font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; }
 #pet { position: absolute; inset: 0; cursor: grab; touch-action: none; user-select: none; }
 #pet:active { cursor: grabbing; }
-#sprite { position: absolute; bottom: 18px; left: 50%; height: min(calc(100vh - 86px), 420px); transform: translateX(-50%); pointer-events: none; }
+#sprite { position: absolute; bottom: 18px; left: 50%; height: var(--sprite-height, min(calc(100vh - 86px), 420px)); transform: translateX(-50%); pointer-events: none; }
+#sprite { transform-origin: 50% 100%; }
+.speech-bubble span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 .speech-bubble {
   position: absolute;
-  top: 16px;
+  bottom: calc(28px + var(--sprite-height, min(calc(100vh - 86px), 420px)));
+  width: max-content;
   left: 50%;
   z-index: 2;
   max-width: min(270px, calc(100vw - 48px));
-  padding: 10px 14px;
+  padding: 6px 14px;
   overflow-wrap: anywhere;
   font-size: 14px;
   line-height: 1.45;
@@ -35,6 +43,20 @@ html, body { margin: 0; overflow: hidden; font-family: "Microsoft YaHei UI", "Mi
   border-bottom: 1px solid rgba(90, 104, 130, 0.18);
   transform: translateX(-50%) rotate(45deg);
 }
+
+#bubble-editor {
+  box-sizing: border-box;
+  width: min(340px, calc(100vw - 12px));
+  border: 1px solid #d4dae3;
+  border-radius: 14px;
+  padding: 16px;
+  color: #172033;
+}
+#bubble-editor label { font-weight: 600; }
+#bubble-editor p { font-size: 13px; }
+#bubble-editor textarea { box-sizing: border-box; width: 100%; resize: none; font: inherit; }
+#bubble-editor footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+#bubble-editor button { padding: 4px 12px; }
 
 @keyframes bubble-in {
   from {

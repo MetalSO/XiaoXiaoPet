@@ -8,6 +8,8 @@ export type Bounds = {
 export type PetConfig = {
   bounds?: Bounds;
   scale: number;
+  bubbleText: string;
+  roam: boolean;
   alwaysOnTop: boolean;
 };
 
@@ -22,17 +24,20 @@ export type PetManifest = {
   idleActions: Array<'nod' | 'stretch' | 'shake' | 'talk'>;
 };
 
-export type PointerScreenPoint = {
-  screenX: number;
-  screenY: number;
-};
-
 export type DesktopPetApi = {
+  getCursor: () => Promise<{ x: number; y: number }>;
+  onCursorMoved: (callback: (point: { x: number; y: number }) => void) => void;
   getConfig: () => Promise<PetConfig>;
   showContextMenu: () => void;
   setPassThrough: (enabled: boolean) => void;
-  startDrag: (point: PointerScreenPoint) => void;
-  dragMove: (point: PointerScreenPoint) => void;
-  endDrag: () => void;
+  startDrag: (x: number, y: number) => void;
+  trackDrag: () => void;
+  nativeMove: boolean;
+  onNativeMoveEnded: (callback: () => void) => void;
+  onEditLines: (callback: () => void) => () => void;
+  saveBubbleText: (text: string) => void;
+  walk: () => void;
+  onActivity: (callback: (activity: 'eat' | 'sleep') => void) => () => void;
+  endDrag: (x?: number, y?: number) => void;
   onConfigChanged: (callback: (config: PetConfig) => void) => () => void;
 };
