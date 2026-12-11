@@ -1,61 +1,42 @@
 import { app } from 'electron';
 import { dirname, join } from 'node:path';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { PetConfig } from '../shared/types';
 
-const defaultConfig: PetConfig = {
-  scale: 1,
-  alwaysOnTop: true
-};
-
-let cache: PetConfig | null = null;
-
-function configPath(): string {
-  return join(app.getPath('userData'), 'pet-config.json');
-}
-
-function readConfigFile(): PetConfig {
-  const file = configPath();
-
-  if (!existsSync(file)) {
-    return defaultConfig;
-  }
-
-  try {
-    const parsed = JSON.parse(readFileSync(file, 'utf-8')) as Partial<PetConfig>;
-    return {
-      ...defaultConfig,
-      ...parsed,
-      scale: clampScale(parsed.scale ?? defaultConfig.scale),
-      alwaysOnTop: parsed.alwaysOnTop ?? defaultConfig.alwaysOnTop
-    };
-  } catch {
-    return defaultConfig;
-  }
-}
-
-export function getConfig(): PetConfig {
-  if (!cache) {
-    cache = readConfigFile();
-  }
-
-  return cache;
-}
-
-export function saveConfig(patch: Partial<PetConfig>): PetConfig {
-  cache = {
-    ...getConfig(),
-    ...patch,
-    scale: clampScale(patch.scale ?? getConfig().scale)
+const defaults: PetConfig = { scale: 1, alwaysOnTop: true };
+const path = () => join(app.getPath('userData'), 'pet-config.json');
+export const clampScale = (n: number) => Math.min(1.45, Math.max(0.7, Math.round(n * 100) / 100));
+let cache: PetConfig;
+let pendingWrite = false;
+function normalize(value: Partial<PetConfig>, base: PetConfig): PetConfig {
+  const b = value?.bounds;
+  const bounds = b && [b.x, b.y, b.width, b.height].every(Number.isSafeInteger)
+    && b.width > 0 && b.height > 0 ? { x: b.x, y: b.y, width: b.width, height: b.height } : base.bounds;
+  return {
+    bounds,
+    scale: Number.isFinite(value?.scale) ? clampScale(value.scale!) : base.scale,
+    alwaysOnTop: typeof value?.alwaysOnTop === 'boolean' ? value.alwaysOnTop : base.alwaysOnTop
   };
-
-  const file = configPath();
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(cache, null, 2), 'utf-8');
-
+}
+export function getConfig() {
+  if (!cache) {
+    try { cache = normalize(JSON.parse(readFileSync(path(), 'utf8')), defaults); }
+    catch { cache = defaults; }
+  }
   return cache;
 }
-
-export function clampScale(scale: number): number {
-  return Math.min(1.45, Math.max(0.7, Number(scale.toFixed(2))));
+export function saveConfig(patch: Partial<PetConfig>) {
+  const next = normalize(patch, getConfig());
+  if (!pendingWrite && JSON.stringify(cache) === JSON.stringify(next)) return cache;
+  const file = path();
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file + '.tmp', JSON.stringify(next));
+    renameSync(file + '.tmp', file);
+    pendingWrite = false;
+  } catch (error) {
+    pendingWrite = true;
+    console.warn('Could not persist pet configuration', error);
+  }
+  return cache = next;
 }

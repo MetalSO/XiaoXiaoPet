@@ -1,53 +1,42 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
-import type { Bounds, PointerScreenPoint, PetConfig } from '../shared/types';
-import { getConfig, saveConfig } from './store';
-import { notifyConfigChanged, setWindowAlwaysOnTop } from './window';
-import { showPetMenu } from './menu';
+import { BrowserWindow, ipcMain } from 'electron';
+import type { PointerScreenPoint } from '../shared/types';
+import { getConfig } from './store';
+import { restoreReachablePosition } from './window';
+import { createMenus } from './menu';
 
-type DragState = {
-  start: PointerScreenPoint;
-  bounds: Bounds;
-};
-
-let dragState: DragState | null = null;
-
-export function registerIpc(win: BrowserWindow): void {
-  ipcMain.handle('pet:get-config', () => getConfig());
-
-  ipcMain.handle('pet:save-config', (_event, patch: Partial<PetConfig>) => {
-    const next = saveConfig(patch);
-    notifyConfigChanged(win);
-    return next;
-  });
-
-  ipcMain.handle('pet:set-always-on-top', (_event, alwaysOnTop: boolean) =>
-    setWindowAlwaysOnTop(win, alwaysOnTop)
-  );
-
-  ipcMain.on('pet:show-context-menu', () => showPetMenu(win));
-
-  ipcMain.on('pet:drag-start', (_event, point: PointerScreenPoint) => {
-    dragState = {
-      start: point,
-      bounds: win.getBounds()
+export function registerIpc(win: BrowserWindow) {
+  const menu = createMenus(win);
+  const events = new AbortController();
+  let drag: { x: number; y: number } | undefined;
+  const valid = (p: PointerScreenPoint) => Number.isFinite(p?.screenX) && Number.isFinite(p?.screenY);
+  const on = (name: string, fn: (...args: any[]) => void) => {
+    const listener = (event: Electron.IpcMainEvent, ...args: unknown[]) => {
+      if (event.senderFrame === win.webContents.mainFrame) fn(...args);
     };
+    ipcMain.on(name, listener);
+    events.signal.addEventListener('abort', () => ipcMain.off(name, listener));
+  };
+  ipcMain.handle('pet:get-config', event => {
+    if (event.senderFrame !== win.webContents.mainFrame) throw new Error('Unexpected frame');
+    return getConfig();
   });
-
-  ipcMain.on('pet:drag-move', (_event, point: PointerScreenPoint) => {
-    if (!dragState) {
-      return;
-    }
-
-    const x = Math.round(dragState.bounds.x + point.screenX - dragState.start.screenX);
-    const y = Math.round(dragState.bounds.y + point.screenY - dragState.start.screenY);
-    win.setPosition(x, y, false);
+  on('pet:pass-through', (enabled: boolean) => {
+    if (!drag && typeof enabled === 'boolean') win.setIgnoreMouseEvents(enabled, { forward: true });
   });
-
-  ipcMain.on('pet:drag-end', () => {
-    dragState = null;
-    saveConfig({ bounds: win.getBounds() });
-    notifyConfigChanged(win);
+  on('pet:show-context-menu', menu);
+  on('pet:drag-start', (p: PointerScreenPoint) => {
+    const [x, y] = win.getPosition();
+    drag = valid(p) ? { x: x - p.screenX, y: y - p.screenY } : undefined;
   });
-
-  ipcMain.on('pet:quit', () => app.quit());
+  on('pet:drag-move', (p: PointerScreenPoint) => {
+    if (drag && valid(p)) win.setPosition(Math.round(drag.x + p.screenX), Math.round(drag.y + p.screenY));
+  });
+  on('pet:drag-end', () => {
+    if (drag) restoreReachablePosition(win);
+    drag = undefined;
+  });
+  win.once('closed', () => {
+    events.abort();
+    ipcMain.removeHandler('pet:get-config');
+  });
 }

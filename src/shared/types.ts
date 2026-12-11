@@ -29,12 +29,10 @@ export type PointerScreenPoint = {
 
 export type DesktopPetApi = {
   getConfig: () => Promise<PetConfig>;
-  saveConfig: (patch: Partial<PetConfig>) => Promise<PetConfig>;
   showContextMenu: () => void;
-  setAlwaysOnTop: (alwaysOnTop: boolean) => Promise<PetConfig>;
+  setPassThrough: (enabled: boolean) => void;
   startDrag: (point: PointerScreenPoint) => void;
   dragMove: (point: PointerScreenPoint) => void;
   endDrag: () => void;
-  quitApp: () => void;
   onConfigChanged: (callback: (config: PetConfig) => void) => () => void;
 };

@@ -1,101 +1,68 @@
 import { BrowserWindow, screen } from 'electron';
 import { join } from 'node:path';
-import type { Bounds, PetConfig } from '../shared/types';
 import { getConfig, saveConfig, clampScale } from './store';
+import type { PetConfig } from '../shared/types';
 
-export const BASE_WINDOW_WIDTH = 360;
-export const BASE_WINDOW_HEIGHT = 560;
-
-export function createPetWindow(): BrowserWindow {
-  const config = getConfig();
-  const bounds = config.bounds ?? getDefaultBounds(config.scale);
-
+function boundsAt(scale: number, anchor = screen.getPrimaryDisplay().workArea, margin = true) {
+  const width = Math.round(360 * scale), height = Math.round(560 * scale);
+  return { width, height, x: anchor.x + anchor.width - width - (margin ? 36 : 0),
+    y: anchor.y + anchor.height - height - (margin ? 24 : 0) };
+}
+function reachableBounds(bounds: Electron.Rectangle) {
+  const area = screen.getDisplayMatching(bounds).workArea;
+  // Keep a 48-DIP square around the character's torso within the work area.
+  const cx = Math.round(bounds.width / 2), cy = Math.round(bounds.height * 0.6);
+  const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
+  return { ...bounds,
+    x: clamp(bounds.x, area.x + 24 - cx, area.x + area.width - 24 - cx),
+    y: clamp(bounds.y, area.y + 24 - cy, area.y + area.height - 24 - cy)
+  };
+}
+export function restoreReachablePosition(win: BrowserWindow) {
+  const bounds = win.getBounds(), next = reachableBounds(bounds);
+  if (next.x !== bounds.x || next.y !== bounds.y) win.setBounds(next);
+  saveConfig({ bounds: win.getBounds() });
+}
+export function createPetWindow() {
+  const { scale, bounds, alwaysOnTop } = getConfig();
+  const size = boundsAt(scale);
+  const initial = reachableBounds(bounds ? { ...size, x: bounds.x, y: bounds.y } : size);
   const win = new BrowserWindow({
-    ...bounds,
-    frame: false,
-    transparent: true,
-    resizable: false,
-    hasShadow: false,
-    skipTaskbar: true,
-    alwaysOnTop: config.alwaysOnTop,
-    backgroundColor: '#00000000',
-    webPreferences: {
-      preload: join(__dirname, '../preload/preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false
-    }
+    ...initial,
+    frame: false, transparent: true, resizable: false, hasShadow: false, skipTaskbar: true,
+    alwaysOnTop, backgroundColor: '#00000000',
+    webPreferences: { preload: join(__dirname, '../preload/preload.js'), sandbox: true }
   });
-
   win.setMenuBarVisibility(false);
-  applyAlwaysOnTop(win, config.alwaysOnTop);
-
-  if (process.env.ELECTRON_RENDERER_URL) {
-    win.loadURL(process.env.ELECTRON_RENDERER_URL);
-  } else {
-    win.loadFile(join(__dirname, '../renderer/index.html'));
-  }
-
-  win.on('move', () => saveConfig({ bounds: win.getBounds() }));
-
+  applyTop(win, alwaysOnTop);
+  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
+  else void win.loadFile(join(__dirname, '../renderer/index.html'));
+  const recover = () => restoreReachablePosition(win);
+  screen.on('display-removed', recover);
+  screen.on('display-metrics-changed', recover);
+  win.once('closed', () => {
+    screen.off('display-removed', recover);
+    screen.off('display-metrics-changed', recover);
+  });
+  win.on('close', () => saveConfig({ bounds: win.getBounds() }));
   return win;
 }
-
-export function getDefaultBounds(scale = 1): Bounds {
-  const { workArea } = screen.getPrimaryDisplay();
-  const width = Math.round(BASE_WINDOW_WIDTH * scale);
-  const height = Math.round(BASE_WINDOW_HEIGHT * scale);
-
-  return {
-    width,
-    height,
-    x: Math.round(workArea.x + workArea.width - width - 36),
-    y: Math.round(workArea.y + workArea.height - height - 24)
-  };
+export function update(win: BrowserWindow, patch: Partial<PetConfig>) {
+  const config = saveConfig(patch);
+  win.webContents.send('pet:config-changed', config);
+  return config;
 }
-
-export function resetWindowPosition(win: BrowserWindow): PetConfig {
-  const config = getConfig();
-  const bounds = getDefaultBounds(config.scale);
-  win.setBounds(bounds);
-  const next = saveConfig({ bounds });
-  notifyConfigChanged(win);
-  return next;
+export function resize(win: BrowserWindow, delta?: number) {
+  const scale = clampScale(getConfig().scale + (delta ?? 0));
+  win.setBounds(reachableBounds(delta ? boundsAt(scale, win.getBounds(), false) : boundsAt(scale)));
+  update(win, { scale, bounds: win.getBounds() });
 }
-
-export function changeWindowScale(win: BrowserWindow, delta: number): PetConfig {
-  const current = getConfig();
-  const nextScale = clampScale(current.scale + delta);
-  const oldBounds = win.getBounds();
-  const width = Math.round(BASE_WINDOW_WIDTH * nextScale);
-  const height = Math.round(BASE_WINDOW_HEIGHT * nextScale);
-  const nextBounds = {
-    width,
-    height,
-    x: oldBounds.x + oldBounds.width - width,
-    y: oldBounds.y + oldBounds.height - height
-  };
-
-  win.setBounds(nextBounds);
-  const next = saveConfig({ scale: nextScale, bounds: nextBounds });
-  notifyConfigChanged(win);
-  return next;
+function applyTop(win: BrowserWindow, enabled: boolean) {
+  win.setAlwaysOnTop(enabled, 'screen-saver');
+  win.setVisibleOnAllWorkspaces(enabled, { visibleOnFullScreen: true });
 }
-
-export function setWindowAlwaysOnTop(win: BrowserWindow, alwaysOnTop: boolean): PetConfig {
-  applyAlwaysOnTop(win, alwaysOnTop);
-  const next = saveConfig({ alwaysOnTop });
-  notifyConfigChanged(win);
-  return next;
-}
-
-export function applyAlwaysOnTop(win: BrowserWindow, alwaysOnTop: boolean): void {
-  win.setAlwaysOnTop(alwaysOnTop, 'screen-saver');
-  win.setVisibleOnAllWorkspaces(alwaysOnTop, { visibleOnFullScreen: true });
-}
-
-export function notifyConfigChanged(win: BrowserWindow): void {
-  if (!win.isDestroyed()) {
-    win.webContents.send('pet:config-changed', getConfig());
-  }
+export function setTop(win: BrowserWindow, enabled: boolean) {
+  if (typeof enabled !== 'boolean') return getConfig();
+  applyTop(win, enabled);
+  return update(win, { alwaysOnTop: win.isAlwaysOnTop() });
 }
