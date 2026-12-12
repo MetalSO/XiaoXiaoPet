@@ -17,6 +17,8 @@ export component PetWindow inherits Window {
     in property <float> sh;
     in property <angle> tilt;
     in property <string> line;
+    in property <string> voice-status;
+    in property <bool> voice-busy;
     in property <bool> editing;
     in-out property <string> draft;
     callback finish(bool);
@@ -144,6 +146,21 @@ export component PetWindow inherits Window {
             font-size: 14px;
         }
         caption := Text { visible: false; text: root.line; font-size: 14px; }
+    }
+    if root.voice-status != "" : Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 5px;
+        width: 134px; height: 26px; border-radius: 13px;
+        background: #172033ee;
+        Rectangle {
+            x: 10px; y: 9px; width: 8px; height: 8px; border-radius: 4px;
+            background: root.voice-busy ? #ff997e : #6ce2bd;
+        }
+        Text {
+            x: 21px; width: parent.width - 25px;
+            text: root.voice-status; color: white; font-size: 13px;
+            horizontal-alignment: center; vertical-alignment: center;
+        }
     }
     TouchArea {
         enabled: !root.editing;

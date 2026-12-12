@@ -4,6 +4,7 @@ mod audio;
 mod config;
 mod pet;
 mod tray;
+mod voice;
 mod window;
 slint::include_modules!();
 

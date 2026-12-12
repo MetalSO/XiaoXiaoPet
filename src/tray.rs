@@ -1,5 +1,7 @@
+use crate::voice::Effect;
 use crate::{config::Config, window};
 use slint::winit_030::winit::window::Window;
+use tray_icon::menu::Submenu;
 use tray_icon::{
     menu::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
     Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
@@ -12,6 +14,8 @@ pub struct Tray {
     music: CheckMenuItem,
     roam: CheckMenuItem,
     top: CheckMenuItem,
+    mimic: CheckMenuItem,
+    effects: [CheckMenuItem; 4],
 }
 
 fn item(id: &str, label: &str) -> MenuItem {
@@ -19,12 +23,30 @@ fn item(id: &str, label: &str) -> MenuItem {
 }
 
 impl Tray {
-    pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn new(c: &Config) -> Result<Self, Box<dyn std::error::Error>> {
         let png = image::load_from_memory(include_bytes!("../assets/icons/tray.png"))?.into_rgba8();
         let (w, h) = png.dimensions();
         let toggle = item("toggle", "隐藏笑笑");
+        let mimic =
+            CheckMenuItem::with_id("mimic", "开启学说话（使用麦克风）", true, c.mimic, None);
+        let effects = Effect::MENU.map(|(effect, id, name)| {
+            CheckMenuItem::with_id(id, name, true, c.voice == effect, None)
+        });
+        let voice = Submenu::with_items(
+            "学说话",
+            true,
+            &[
+                &mimic,
+                &PredefinedMenuItem::separator(),
+                &effects[0],
+                &effects[1],
+                &effects[2],
+                &effects[3],
+            ],
+        )?;
         let menu = Menu::with_items(&[
             &toggle,
+            &voice,
             &item("reset", "重置位置"),
             &PredefinedMenuItem::separator(),
             &item("quit", "退出"),
@@ -47,6 +69,7 @@ impl Tray {
             &item("bath", "洗澡"),
             &item("swim", "游泳"),
             &item("sing", "唱《国际歌》"),
+            &voice,
             &item("sleep", "睡觉（点击唤醒）"),
             &roam,
             &music,
@@ -64,7 +87,15 @@ impl Tray {
             music,
             roam,
             top,
+            mimic,
+            effects,
         })
+    }
+    pub fn sync_voice(&self, c: &Config) {
+        self.mimic.set_checked(c.mimic);
+        for (item, (effect, _, _)) in self.effects.iter().zip(Effect::MENU) {
+            item.set_checked(c.voice == effect);
+        }
     }
     pub fn show(&self, w: &Window, visible: bool) {
         w.set_visible(visible);

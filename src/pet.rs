@@ -40,6 +40,7 @@ struct Manifest {
 }
 
 pub struct Pet {
+    pub voice: crate::voice::Status,
     manifest: Manifest,
     images: HashMap<String, (Image, image::GrayImage)>,
     current: String,
@@ -108,6 +109,7 @@ impl Pet {
             images.insert(name.to_owned(), (Image::from_rgba8(buf), mask));
         }
         Ok(Self {
+            voice: Default::default(),
             manifest,
             images,
             current: String::new(),
@@ -286,6 +288,14 @@ impl Pet {
                         5. * ((t * 1.45).sin() as f32) - 18. * bounce
                     };
                     angle += 0.018 * ((t * 1.1).sin() as f32);
+                    match self.voice {
+                        crate::voice::Status::Recording => angle += 0.085,
+                        crate::voice::Status::Playing(level) => {
+                            y -= 12. * level;
+                            angle += 0.05 * level * (t * 8.).sin() as f32;
+                        }
+                        _ => (),
+                    }
                     w *= 1. + 0.012 * breath + 0.055 * bounce;
                     h *= 1. - 0.008 * breath + 0.055 * bounce;
                     match self.idle.as_str() {

@@ -2,6 +2,7 @@ use crate::{
     config::{zoom, Config, Store},
     pet::{Activity, Pet},
     tray::Tray,
+    voice::{Effect, Voice},
     window::{self, Instance, Point},
     PetWindow,
 };
@@ -50,6 +51,7 @@ fn drag_threshold_scales_and_stays_latched() {
 }
 
 pub struct App {
+    voice: Option<Voice>,
     audio: crate::audio::Player,
     store: Store,
     config: Config,
@@ -85,11 +87,12 @@ impl App {
         ui.set_zoom(config.scale as f32);
         ui.set_pinned(config.always_on_top);
         Ok(Self {
+            voice: None,
+            tray: Tray::new(&config)?,
             audio: Default::default(),
             store,
             config,
             pet: Pet::load()?,
-            tray: Tray::new()?,
             instance,
             start: Instant::now(),
             press: None,
@@ -121,6 +124,10 @@ impl App {
     }
     fn show(&mut self, w: &Window, ui: &PetWindow, visible: bool, t: f64) {
         self.visible = visible;
+        if !visible {
+            self.voice = None;
+            ui.set_voice_status("".into());
+        }
         self.tray.show(w, visible);
         self.next_walk = t + 30.;
         self.next_idle = t + 8.;
@@ -173,6 +180,10 @@ impl App {
                 return;
             }
             "music" => self.config.music = !self.config.music,
+            "mimic" => {
+                self.config.mimic = !self.config.mimic;
+                self.tray.sync_voice(&self.config);
+            }
             "bath" | "swim" | "sing" => {
                 self.pet.cancel_idle();
                 self.pet.click = f64::NEG_INFINITY;
@@ -211,9 +222,46 @@ impl App {
                     self.config.scale,
                 );
             }
-            _ => return,
+            _ => {
+                let Some((effect, _, _)) = Effect::MENU.into_iter().find(|(_, key, _)| *key == id)
+                else {
+                    return;
+                };
+                self.config.voice = effect;
+                self.tray.sync_voice(&self.config);
+            }
         }
         self.save(w);
+    }
+    fn update_voice(&mut self, w: &Window, ui: &PetWindow) {
+        let enabled = self.config.mimic && !ui.get_editing() && self.pet.activity == Activity::Idle;
+        if !enabled
+            || self
+                .voice
+                .as_ref()
+                .is_some_and(|v| v.effect != self.config.voice)
+        {
+            self.voice = None;
+        }
+        if enabled {
+            self.audio.stop();
+            let voice = self
+                .voice
+                .get_or_insert_with(|| Voice::start(self.config.voice));
+            if !voice.poll() {
+                self.voice = None;
+                self.config.mimic = false;
+                self.tray.sync_voice(&self.config);
+                self.save(w);
+                window::error("学说话已关闭，请检查默认麦克风、麦克风权限和播放设备。");
+            }
+        }
+        self.pet.voice = self.voice.as_ref().map(|v| v.current).unwrap_or_default();
+        let label = self.pet.voice.label();
+        if ui.get_voice_status().as_str() != label {
+            ui.set_voice_status(label.into());
+            ui.set_voice_busy(self.pet.voice.busy());
+        }
     }
     fn pointer(&mut self, w: &Window, ui: &PetWindow, t: f64, cursor: Point, released: bool) {
         let Some(p) = &mut self.press else { return };
@@ -324,6 +372,7 @@ impl App {
                 _ => (),
             }
         }
+        self.update_voice(w, ui);
         let Some(cursor) = window::cursor() else {
             self.press = None;
             return;
@@ -365,10 +414,13 @@ impl App {
             self.next_walk = t + 30.;
         }
         self.audio.update(
-            self.config.music,
+            self.config.music && self.voice.is_none(),
             matches!(self.pet.activity, Activity::Sing(_)),
         );
-        let free = !ui.get_editing() && self.press.is_none() && self.pet.activity == Activity::Idle;
+        let free = !self.pet.voice.busy()
+            && !ui.get_editing()
+            && self.press.is_none()
+            && self.pet.activity == Activity::Idle;
         if t - self.last_step > 1. && t > self.next_walk {
             self.next_walk = t;
         }
