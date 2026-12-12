@@ -9,6 +9,7 @@ pub struct Tray {
     _icon: TrayIcon,
     toggle: MenuItem,
     popup: Menu,
+    music: CheckMenuItem,
     roam: CheckMenuItem,
     top: CheckMenuItem,
 }
@@ -34,6 +35,7 @@ impl Tray {
             .with_menu_on_left_click(false)
             .with_tooltip("笑笑桌宠")
             .build()?;
+        let music = CheckMenuItem::with_id("music", "背景音乐", true, false, None);
         let roam = CheckMenuItem::with_id("roam", "空闲时自由走动", true, false, None);
         let top = CheckMenuItem::with_id("top", "始终置顶", true, false, None);
         let popup = Menu::with_items(&[
@@ -42,8 +44,12 @@ impl Tray {
             &PredefinedMenuItem::separator(),
             &item("edit", "自定义气泡文字…"),
             &item("eat", "吃饭"),
+            &item("bath", "洗澡"),
+            &item("swim", "游泳"),
+            &item("sing", "唱《国际歌》"),
             &item("sleep", "睡觉（点击唤醒）"),
             &roam,
+            &music,
             &PredefinedMenuItem::separator(),
             &item("larger", "放大"),
             &item("smaller", "缩小"),
@@ -55,6 +61,7 @@ impl Tray {
             _icon: icon,
             toggle,
             popup,
+            music,
             roam,
             top,
         })
@@ -72,6 +79,7 @@ impl Tray {
         });
     }
     pub fn popup(&self, w: &Window, c: &Config) {
+        self.music.set_checked(c.music);
         self.roam.set_checked(c.roam);
         self.top.set_checked(c.always_on_top);
         // The menu and HWND both belong to this event-loop thread.

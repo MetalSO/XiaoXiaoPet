@@ -55,6 +55,9 @@ pub enum Activity {
     Idle,
     Sleep,
     Eat(f64),
+    Bath(f64),
+    Swim(f64),
+    Sing(f64),
 }
 
 #[derive(Default)]
@@ -169,6 +172,21 @@ impl Pet {
     ) -> bool {
         let frame = match drag {
             Some(age) => self.frame("drag", age),
+            None if matches!(
+                self.activity,
+                Activity::Swim(_) | Activity::Bath(_) | Activity::Sing(_)
+            ) =>
+            {
+                let age = match self.activity {
+                    Activity::Swim(start) => t - start,
+                    Activity::Bath(start) | Activity::Sing(start) => (t - start) * 0.5,
+                    _ => unreachable!(),
+                };
+                self.manifest
+                    .actions
+                    .get("stroke")
+                    .and_then(|clip| clip.frame(age as f32, true))
+            }
             None => self.frame("click", (t - self.click) as f32),
         }
         .unwrap_or(&self.manifest.image);
@@ -185,6 +203,15 @@ impl Pet {
         let mut angle = 0.;
         let blend = 1. - (-(t - self.last_frame) / 0.085).exp() as f32;
         self.last_frame = t;
+        let scene = match self.activity {
+            Activity::Bath(start) => ("bath", start),
+            Activity::Swim(start) => ("swim", start),
+            Activity::Sing(start) => ("sing", start),
+            _ => ("", t),
+        };
+        let age = (t - scene.1) as f32;
+        ui.set_scene(if drag.is_none() { scene.0 } else { "" }.into());
+        ui.set_phase(age);
         if drag.is_none() {
             let center = x;
             let feet = y;
@@ -193,7 +220,7 @@ impl Pet {
                 .enumerate()
                 .min_by(|a, b| a.1.total_cmp(b.1))
                 .unwrap();
-            if gap <= 8. {
+            if gap <= 8. && scene.0.is_empty() {
                 let waist = h * 0.43;
                 match side {
                     0 | 1 => {
@@ -224,6 +251,21 @@ impl Pet {
             y = feet + self.edge[1];
             angle = self.edge[2];
             match self.activity {
+                Activity::Bath(_) => {
+                    y += (92. + 10. * (age * 5.).sin()) * z;
+                    angle += 0.055 * (age * 4.).sin();
+                }
+                Activity::Swim(_) => {
+                    h = 268. * z;
+                    w *= 268. / 420.;
+                    x = (298. + 19. * (age * 2.).sin()) * z;
+                    y = (480. + 8. * (age * 7.).sin()) * z;
+                    angle = -1.29 + 0.044 * (age * 7.).cos();
+                }
+                Activity::Sing(_) => {
+                    angle += 0.045 * (age * std::f32::consts::TAU).sin();
+                    y -= 8. * (age * std::f32::consts::TAU).sin().abs() * z;
+                }
                 Activity::Sleep => {
                     angle -= 0.14;
                     h *= 0.90 + 0.01 * ((t / 0.85).sin() as f32);
@@ -278,7 +320,17 @@ impl Pet {
         ui.set_sw(w);
         ui.set_sh(h);
         ui.set_tilt(angle.to_degrees());
-        pose.hit(mask, cursor.0, cursor.1)
+        let (cx, cy) = (cursor.0 / z, cursor.1 / z);
+        let body = pose.hit(mask, cursor.0, cursor.1);
+        match scene.0 {
+            "bath" => {
+                (body && cy < 414.) || ((41.0..319.).contains(&cx) && (371.0..490.).contains(&cy))
+            }
+            "swim" => {
+                (body && cy < 470.) || ((12.0..348.).contains(&cx) && (451.0..492.).contains(&cy))
+            }
+            _ => body,
+        }
     }
 }
 

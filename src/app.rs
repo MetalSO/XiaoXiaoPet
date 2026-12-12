@@ -50,6 +50,7 @@ fn drag_threshold_scales_and_stays_latched() {
 }
 
 pub struct App {
+    audio: crate::audio::Player,
     store: Store,
     config: Config,
     pet: Pet,
@@ -84,6 +85,7 @@ impl App {
         ui.set_zoom(config.scale as f32);
         ui.set_pinned(config.always_on_top);
         Ok(Self {
+            audio: Default::default(),
             store,
             config,
             pet: Pet::load()?,
@@ -170,6 +172,22 @@ impl App {
                 );
                 return;
             }
+            "music" => self.config.music = !self.config.music,
+            "bath" | "swim" | "sing" => {
+                self.pet.cancel_idle();
+                self.pet.click = f64::NEG_INFINITY;
+                let (activity, line) = match id {
+                    "bath" => (Activity::Bath(t), "泡泡浴时间！"),
+                    "swim" => (Activity::Swim(t), "扑通！看我游一圈～"),
+                    _ => {
+                        self.audio.stop();
+                        (Activity::Sing(t), "♪ 起来，饥寒交迫的奴隶！")
+                    }
+                };
+                self.pet.activity = activity;
+                self.speak(ui, t, Some(line));
+                return;
+            }
             "roam" => self.config.roam = !self.config.roam,
             "top" => {
                 self.config.always_on_top = !self.config.always_on_top;
@@ -204,6 +222,15 @@ impl App {
         if !was_dragging && target.is_some() {
             self.pet.cancel_idle();
             self.pet.click = f64::NEG_INFINITY;
+        }
+        if target.is_some()
+            && matches!(
+                self.pet.activity,
+                Activity::Sing(_) | Activity::Bath(_) | Activity::Swim(_)
+            )
+        {
+            self.pet.activity = Activity::Idle;
+            ui.set_line("".into());
         }
         if let Some(target) = target {
             window::move_to(w, target);
@@ -250,6 +277,10 @@ impl App {
             }
         }
         if !self.visible {
+            self.audio.stop();
+            if matches!(self.pet.activity, Activity::Sing(_)) {
+                self.pet.activity = Activity::Idle;
+            }
             return;
         }
         for event in events.try_iter() {
@@ -308,10 +339,35 @@ impl App {
         if t >= self.line_end && !ui.get_line().is_empty() {
             ui.set_line("".into());
         }
-        if matches!(self.pet.activity, Activity::Eat(end) if t >= end) {
+        let done = match self.pet.activity {
+            Activity::Eat(end) => t >= end,
+            Activity::Bath(start) | Activity::Swim(start) => t - start >= 8.,
+            Activity::Sing(start) => {
+                let age = t - start;
+                let line = if age < 4. {
+                    "♪ 起来，饥寒交迫的奴隶！"
+                } else if age < 8. {
+                    "♪ 起来，全世界受苦的人！"
+                } else if age < 12. {
+                    "♪ 满腔的热血已经沸腾"
+                } else {
+                    "♪ 要为真理而斗争！"
+                };
+                ui.set_line(line.into());
+                self.line_end = start + 16.;
+                age >= 16.
+            }
+            _ => false,
+        };
+        if done {
+            ui.set_line("".into());
             self.pet.activity = Activity::Idle;
             self.next_walk = t + 30.;
         }
+        self.audio.update(
+            self.config.music,
+            matches!(self.pet.activity, Activity::Sing(_)),
+        );
         let free = !ui.get_editing() && self.press.is_none() && self.pet.activity == Activity::Idle;
         if t - self.last_step > 1. && t > self.next_walk {
             self.next_walk = t;

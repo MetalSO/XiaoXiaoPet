@@ -25,15 +25,104 @@ export component PetWindow inherits Window {
     callback cancel-pointer();
     callback menu();
 
-    Image {
-        source: root.sprite;
-        image-fit: fill;
-        x: root.sx * 1px;
-        y: root.sy * 1px;
-        width: root.sw * 1px;
-        height: root.sh * 1px;
-        transform-rotation: root.tilt;
-        transform-origin: { x: self.width / 2, y: self.height };
+    in property <string> scene;
+    in property <float> phase;
+    private property <length> unit: 1px * zoom;
+    private property <bool> bath: scene == "bath";
+    private property <bool> swim: scene == "swim";
+
+    Rectangle {
+        x: 0; y: 0;
+        width: parent.width;
+        height: root.bath ? 414 * root.unit : root.swim ? 470 * root.unit : parent.height;
+        clip: true;
+        Image {
+            source: root.sprite;
+            image-fit: fill;
+            x: root.sx * 1px;
+            y: root.sy * 1px;
+            width: root.sw * 1px;
+            height: root.sh * 1px;
+            transform-rotation: root.tilt;
+            transform-origin: { x: self.width / 2, y: self.height };
+        }
+    }
+    if root.bath : Rectangle {
+        x: 41 * root.unit; y: 371 * root.unit;
+        width: 278 * root.unit; height: 123 * root.unit;
+        border-radius: 55 * root.unit;
+        background: @linear-gradient(180deg, #83c9e5, #effcff 42%, #b2e2f5);
+        border-color: #528cad; border-width: 3 * root.unit;
+        for i in 13 : Rectangle {
+            x: (i * 20 + 1) * root.unit;
+            y: (-12 + 6 * sin(i * 83deg + root.phase * 180deg)) * root.unit;
+            width: (32 + 8 * sin(i * 49deg)) * root.unit; height: self.width;
+            border-radius: self.width / 2;
+            background: #f8ffff;
+        }
+        Rectangle {
+            x: -9 * root.unit; y: 8 * root.unit;
+            width: 296 * root.unit; height: 24 * root.unit;
+            background: #e8fbff; border-radius: self.height / 2;
+            border-color: #87bfd8; border-width: 2 * root.unit;
+        }
+        for i in 10 : Rectangle {
+            private property <float> progress: mod(root.phase * 0.42 + i * 0.31, 1);
+            x: (12 + mod(i * 59, 250) + 13 * sin(root.phase * 136deg + i * 67deg)) * root.unit;
+            y: (-10 - self.progress * 184) * root.unit;
+            width: (12 + mod(i * 7, 21)) * root.unit; height: self.width;
+            opacity: 1 - self.progress;
+            background: #98ebff88; border-radius: self.width / 2;
+            border-width: 1.6 * root.unit; border-color: white;
+            Rectangle {
+                x: parent.width * 0.21; y: parent.height * 0.16;
+                width: parent.width * 0.26; height: self.width;
+                border-radius: self.width / 2; background: white;
+            }
+        }
+    }
+    if root.swim : Rectangle {
+        x: 8 * root.unit; y: 451 * root.unit;
+        width: 344 * root.unit; height: 55 * root.unit;
+        background: @linear-gradient(180deg, #52ccec, #258ad6cc 65%, #62d5ff00);
+        border-radius: 26 * root.unit;
+        for i in 11 : Rectangle {
+            x: (i * 29 + 4) * root.unit;
+            y: (-7 + 6 * sin(root.phase * 396deg + i * 61deg)) * root.unit;
+            width: 46 * root.unit; height: 31 * root.unit;
+            border-radius: 16 * root.unit;
+            background: @linear-gradient(180deg, #edffff, #52ccec 27%, #52ccec00);
+        }
+        for i in 12 : Rectangle {
+            private property <float> progress: mod(root.phase * 1.5 + i * 0.37, 1);
+            x: (mod(i * 73, 285) + 40 - 36 * self.progress) * root.unit;
+            y: (-63 * sin(self.progress * 180deg) * (0.5 + mod(i, 4) / 6)) * root.unit;
+            width: 7 * root.unit; height: 12 * root.unit;
+            border-radius: self.width / 2; background: #9beaff;
+            transform-rotation: -28deg;
+        }
+    }
+    if root.scene == "sing" : Rectangle {
+        x: parent.width / 2 + 12 * root.unit;
+        y: (root.sy + root.sh * 0.138) * 1px;
+        width: 12 * root.unit; height: 320 * root.unit;
+        background: @linear-gradient(90deg, #202839, #91a3ba, #242735);
+        Rectangle {
+            x: -13 * root.unit; y: -18 * root.unit;
+            width: 38 * root.unit; height: self.width;
+            background: @linear-gradient(135deg, #e5efff, #576276 58%, #202738);
+            border-color: #293448; border-width: 2 * root.unit; border-radius: self.width / 2;
+            Rectangle { height: 4 * root.unit; background: #243247; }
+        }
+        for i in 4 : Text {
+            private property <float> progress: mod(root.phase * 0.75 + i * 0.25, 1);
+            x: (mod(i, 2) == 0 ? -1 : 1) * (54 + self.progress * 68) * root.unit;
+            y: (-110 * self.progress) * root.unit;
+            text: mod(i, 2) == 0 ? "♫" : "♪";
+            font-size: 33 * root.unit; font-weight: 700;
+            color: mod(i, 2) == 0 ? #ff647e : #ffb421;
+            opacity: 1 - self.progress;
+        }
     }
     if root.line != "" && !root.editing : Rectangle {
         width: min(parent.width - 24px, 286px, caption.preferred-width + 32px);

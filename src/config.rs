@@ -9,6 +9,7 @@ use std::{
 pub struct Config {
     pub scale: f64,
     pub bubble_text: String,
+    pub music: bool,
     pub roam: bool,
     pub always_on_top: bool,
     pub position: Option<(i32, i32)>,
@@ -24,6 +25,7 @@ impl Default for Config {
                 .unwrap_or(1.)
                 .clamp(0.7, 1.45),
             bubble_text: String::new(),
+            music: false,
             roam: true,
             always_on_top: true,
             position: None,
@@ -155,6 +157,8 @@ mod tests {
         assert_eq!(c.position, Some((-300, 60)));
         assert!(!c.roam && !c.always_on_top);
         assert_eq!(c.bubble_text, "你好");
+        assert!(!c.music);
+        c.music = true;
         c.bubble_text.clear();
         store.save(c.clone()).unwrap();
         assert_eq!(Store::load(file.clone(), &old, 1.).unwrap().get(), c);
