@@ -68,6 +68,7 @@ impl Tray {
             &item("eat", "吃饭"),
             &item("bath", "洗澡"),
             &item("swim", "游泳"),
+            &item("dance", "跳舞"),
             &item("sing", "唱《国际歌》"),
             &voice,
             &item("sleep", "睡觉（点击唤醒）"),

@@ -184,9 +184,15 @@ impl App {
                 self.config.mimic = !self.config.mimic;
                 self.tray.sync_voice(&self.config);
             }
-            "bath" | "swim" | "sing" => {
+            "bath" | "swim" | "sing" | "dance" => {
                 self.pet.cancel_idle();
                 self.pet.click = f64::NEG_INFINITY;
+                if id == "dance" {
+                    self.audio.stop();
+                    self.pet.activity = Activity::Dance(t);
+                    ui.set_line("".into());
+                    return;
+                }
                 let (activity, line) = match id {
                     "bath" => (Activity::Bath(t), "泡泡浴时间！"),
                     "swim" => (Activity::Swim(t), "扑通！看我游一圈～"),
@@ -274,7 +280,7 @@ impl App {
         if target.is_some()
             && matches!(
                 self.pet.activity,
-                Activity::Sing(_) | Activity::Bath(_) | Activity::Swim(_)
+                Activity::Sing(_) | Activity::Bath(_) | Activity::Swim(_) | Activity::Dance(_)
             )
         {
             self.pet.activity = Activity::Idle;
@@ -326,7 +332,7 @@ impl App {
         }
         if !self.visible {
             self.audio.stop();
-            if matches!(self.pet.activity, Activity::Sing(_)) {
+            if matches!(self.pet.activity, Activity::Sing(_) | Activity::Dance(_)) {
                 self.pet.activity = Activity::Idle;
             }
             return;
@@ -390,6 +396,7 @@ impl App {
         }
         let done = match self.pet.activity {
             Activity::Eat(end) => t >= end,
+            Activity::Dance(start) => t - start >= crate::dance::DURATION,
             Activity::Bath(start) | Activity::Swim(start) => t - start >= 8.,
             Activity::Sing(start) => {
                 let age = t - start;
@@ -413,10 +420,8 @@ impl App {
             self.pet.activity = Activity::Idle;
             self.next_walk = t + 30.;
         }
-        self.audio.update(
-            self.config.music && self.voice.is_none(),
-            matches!(self.pet.activity, Activity::Sing(_)),
-        );
+        self.audio
+            .update(self.config.music && self.voice.is_none(), self.pet.activity);
         let free = !self.pet.voice.busy()
             && !ui.get_editing()
             && self.press.is_none()

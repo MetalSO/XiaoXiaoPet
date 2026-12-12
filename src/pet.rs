@@ -40,6 +40,7 @@ struct Manifest {
 }
 
 pub struct Pet {
+    dance: Option<crate::dance::Dance>,
     pub voice: crate::voice::Status,
     manifest: Manifest,
     images: HashMap<String, (Image, image::GrayImage)>,
@@ -59,6 +60,7 @@ pub enum Activity {
     Bath(f64),
     Swim(f64),
     Sing(f64),
+    Dance(f64),
 }
 
 #[derive(Default)]
@@ -109,6 +111,7 @@ impl Pet {
             images.insert(name.to_owned(), (Image::from_rgba8(buf), mask));
         }
         Ok(Self {
+            dance: None,
             voice: Default::default(),
             manifest,
             images,
@@ -192,11 +195,19 @@ impl Pet {
             None => self.frame("click", (t - self.click) as f32),
         }
         .unwrap_or(&self.manifest.image);
-        if self.current != frame {
-            ui.set_sprite(self.images[frame].0.clone());
-            self.current = frame.to_owned();
-        }
-        let mask = &self.images[&self.current].1;
+        let mask = if let (Activity::Dance(start), None) = (self.activity, drag) {
+            self.current.clear();
+            let dance = self.dance.get_or_insert_with(crate::dance::Dance::new);
+            let (image, mask) = dance.render((t - start) as f32);
+            ui.set_sprite(image);
+            mask
+        } else {
+            if self.current != frame {
+                ui.set_sprite(self.images[frame].0.clone());
+                self.current = frame.to_owned();
+            }
+            &self.images[&self.current].1
+        };
         let z = ui.get_zoom();
         let mut h = 420. * z;
         let mut w = h * mask.width() as f32 / mask.height() as f32;
@@ -209,6 +220,7 @@ impl Pet {
             Activity::Bath(start) => ("bath", start),
             Activity::Swim(start) => ("swim", start),
             Activity::Sing(start) => ("sing", start),
+            Activity::Dance(start) => ("dance", start),
             _ => ("", t),
         };
         let age = (t - scene.1) as f32;
@@ -253,6 +265,7 @@ impl Pet {
             y = feet + self.edge[1];
             angle = self.edge[2];
             match self.activity {
+                Activity::Dance(_) => (),
                 Activity::Bath(_) => {
                     y += (92. + 10. * (age * 5.).sin()) * z;
                     angle += 0.055 * (age * 4.).sin();

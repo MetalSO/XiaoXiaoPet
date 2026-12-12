@@ -2,6 +2,7 @@
 mod app;
 mod audio;
 mod config;
+mod dance;
 mod pet;
 mod tray;
 mod voice;

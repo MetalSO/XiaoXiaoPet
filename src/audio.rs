@@ -1,3 +1,4 @@
+use crate::pet::Activity;
 use windows_sys::Win32::Media::Audio::{
     PlaySoundW, SND_ASYNC, SND_LOOP, SND_MEMORY, SND_NODEFAULT,
 };
@@ -8,25 +9,25 @@ pub enum Player {
     Silent,
     Background,
     Singing,
+    Dancing,
 }
 
 impl Player {
     pub fn stop(&mut self) {
-        self.update(false, false);
+        self.update(false, Activity::Idle);
     }
 
-    fn select(music: bool, singing: bool) -> Self {
-        if singing {
-            Self::Singing
-        } else if music {
-            Self::Background
-        } else {
-            Self::Silent
+    fn select(music: bool, activity: Activity) -> Self {
+        match activity {
+            Activity::Sing(_) => Self::Singing,
+            Activity::Dance(_) => Self::Dancing,
+            _ if music => Self::Background,
+            _ => Self::Silent,
         }
     }
 
-    pub fn update(&mut self, music: bool, singing: bool) {
-        let next = Self::select(music, singing);
+    pub fn update(&mut self, music: bool, activity: Activity) {
+        let next = Self::select(music, activity);
         if *self == next {
             return;
         }
@@ -37,6 +38,7 @@ impl Player {
                 SND_LOOP,
             ),
             Self::Singing => (include_bytes!("../assets/audio/sing.wav").as_ptr(), 0),
+            Self::Dancing => (include_bytes!("../assets/audio/dance.wav").as_ptr(), 0),
         };
         // SND_MEMORY reads raw WAV bytes. Embedded storage outlives asynchronous playback.
         let flags = if data.is_null() {
@@ -52,8 +54,10 @@ impl Player {
 }
 #[test]
 fn song_takes_priority_over_background_preference() {
-    assert!(Player::select(false, false) == Player::Silent);
-    assert!(Player::select(true, false) == Player::Background);
-    assert!(Player::select(false, true) == Player::Singing);
-    assert!(Player::select(true, true) == Player::Singing);
+    assert!(Player::select(false, Activity::Idle) == Player::Silent);
+    assert!(Player::select(true, Activity::Idle) == Player::Background);
+    for music in [false, true] {
+        assert!(Player::select(music, Activity::Sing(0.)) == Player::Singing);
+        assert!(Player::select(music, Activity::Dance(0.)) == Player::Dancing);
+    }
 }
