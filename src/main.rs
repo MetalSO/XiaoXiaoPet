@@ -1,0 +1,56 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod app;
+mod config;
+mod pet;
+mod tray;
+mod window;
+slint::include_modules!();
+
+use app::Event;
+use slint::winit_030::WinitWindowAccessor;
+use slint::{winit_030::winit::platform::windows::WindowAttributesExtWindows, ComponentHandle};
+
+fn main() {
+    if let Err(e) = run() {
+        window::error(&e.to_string());
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let Some(instance) = window::Instance::acquire()? else {
+        return Ok(());
+    };
+    slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .with_winit_window_attributes_hook(|a| a.with_skip_taskbar(true))
+        .select()?;
+    let ui = PetWindow::new()?;
+    let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() } as f64 / 96.;
+    let mut state = app::App::new(&ui, instance, dpi)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let press = tx.clone();
+    ui.on_press(move || {
+        let _ = press.send(Event::Press(window::cursor()));
+    });
+    let menu = tx.clone();
+    ui.on_menu(move || {
+        let _ = menu.send(Event::Popup);
+    });
+    ui.on_finish(move |save| {
+        let _ = tx.send(Event::Finish(save));
+    });
+    ui.show()?;
+    let timer = slint::Timer::default();
+    let weak = ui.as_weak();
+    timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(25),
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.window().with_winit_window(|w| state.tick(w, &ui, &rx));
+            }
+        },
+    );
+    slint::run_event_loop()?;
+    Ok(())
+}

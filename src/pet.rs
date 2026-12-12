@@ -1,0 +1,325 @@
+use crate::PetWindow;
+use serde::Deserialize;
+use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+use std::collections::HashMap;
+
+const FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/frames.rs"));
+
+#[derive(Deserialize)]
+struct Clip {
+    frames: Vec<String>,
+    fps: f32,
+    #[serde(rename = "loop", default)]
+    looping: bool,
+}
+impl Clip {
+    fn frame(&self, age: f32, drag: bool) -> Option<&str> {
+        let index = (age * self.fps) as usize;
+        let count = self.frames.len();
+        let index = if !drag {
+            index
+        } else if self.looping {
+            index % count
+        } else {
+            index.min(count - 1)
+        };
+        self.frames.get(index).map(String::as_str)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Manifest {
+    image: String,
+    bubble_lines: Vec<String>,
+    idle_actions: Vec<String>,
+    #[serde(default)]
+    actions: HashMap<String, Clip>,
+    #[serde(default)]
+    on: HashMap<String, String>,
+}
+
+pub struct Pet {
+    manifest: Manifest,
+    images: HashMap<String, Image>,
+    mask: image::GrayImage,
+    current: String,
+    edge: [f32; 3],
+    last_frame: f32,
+    pub activity: Activity,
+    pub click: f32,
+    pub idle_start: f32,
+    pub idle: String,
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum Activity {
+    Idle,
+    Sleep,
+    Eat(f32),
+}
+
+#[derive(Default)]
+struct Pose {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    angle: f32,
+}
+impl Pose {
+    // Undo the same bottom-center rotation that Slint applies before sampling alpha.
+    fn hit(&self, mask: &image::GrayImage, x: f32, y: f32) -> bool {
+        let dx = x - self.x - self.w / 2.;
+        let dy = y - self.y - self.h;
+        let (sin, cos) = self.angle.sin_cos();
+        let u = (dx * cos + dy * sin) / self.w + 0.5;
+        let v = (dy * cos - dx * sin) / self.h + 1.;
+        (0.0..1.).contains(&u)
+            && (0.0..1.).contains(&v)
+            && mask.get_pixel(
+                (u * mask.width() as f32) as u32,
+                (v * mask.height() as f32) as u32,
+            )[0] >= 24
+    }
+}
+
+fn pulse(age: f32, duration: f32) -> f32 {
+    if (0.0..duration).contains(&age) {
+        (std::f32::consts::PI * age / duration).sin()
+    } else {
+        0.
+    }
+}
+
+impl Pet {
+    pub fn load() -> Result<Self, Box<dyn std::error::Error>> {
+        let manifest: Manifest =
+            serde_json::from_str(include_str!("../assets/pets/xiaoxiao/manifest.json"))?;
+        let mut images = HashMap::new();
+        let mut mask = image::GrayImage::new(0, 0);
+        for &(name, bytes) in FILES {
+            let rgba = image::load_from_memory(bytes)?.into_rgba8();
+            let (w, h) = rgba.dimensions();
+            if name == manifest.image {
+                mask =
+                    image::GrayImage::from_fn(w, h, |x, y| image::Luma([rgba.get_pixel(x, y)[3]]));
+            }
+            let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba.as_raw(), w, h);
+            images.insert(name.to_owned(), Image::from_rgba8(buf));
+        }
+        Ok(Self {
+            manifest,
+            images,
+            mask,
+            current: String::new(),
+            edge: [0.; 3],
+            last_frame: 0.,
+            activity: Activity::Idle,
+            click: f32::NEG_INFINITY,
+            idle_start: f32::NEG_INFINITY,
+            idle: String::new(),
+        })
+    }
+    pub fn line(&self, custom: &str, index: usize) -> String {
+        let lines: Vec<_> = custom
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if lines.is_empty() {
+            let defaults = &self.manifest.bubble_lines;
+            defaults
+                .get(index % defaults.len().max(1))
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            lines[index % lines.len()].into()
+        }
+    }
+    pub fn idle(&mut self, now: f32, index: usize) {
+        let actions = &self.manifest.idle_actions;
+        self.idle = actions
+            .get(index % actions.len().max(1))
+            .cloned()
+            .unwrap_or_default();
+        self.idle_start = now;
+    }
+    fn frame(&self, event: &str, age: f32) -> Option<&str> {
+        self.manifest
+            .actions
+            .get(self.manifest.on.get(event)?)?
+            .frame(age, event == "drag")
+    }
+    pub fn clicking(&self, now: f32) -> bool {
+        self.frame("click", now - self.click).is_some()
+    }
+    pub fn render(
+        &mut self,
+        ui: &PetWindow,
+        t: f32,
+        drag: Option<f32>,
+        walking: bool,
+        gaps: [f32; 4],
+        cursor: (f32, f32),
+    ) -> bool {
+        let frame = match drag {
+            Some(age) => self.frame("drag", age),
+            None => self.frame("click", t - self.click),
+        }
+        .unwrap_or(&self.manifest.image);
+        if self.current != frame {
+            ui.set_sprite(self.images[frame].clone());
+            self.current = frame.to_owned();
+        }
+        let z = ui.get_zoom();
+        let mut h = 420. * z;
+        let mut w = h * self.mask.width() as f32 / self.mask.height() as f32;
+        let mut x = 180. * z;
+        let mut y = 560. * z - 18.;
+        let mut angle = 0.;
+        let blend = 1. - (-(t - self.last_frame) / 0.085).exp();
+        self.last_frame = t;
+        if drag.is_none() {
+            let center = x;
+            let feet = y;
+            let (side, &gap) = gaps
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.total_cmp(b.1))
+                .unwrap();
+            if gap <= 8. {
+                let waist = h * 0.43;
+                match side {
+                    0 | 1 => {
+                        angle = if side == 0 { 1.15 } else { -1.15 };
+                        x = if side == 0 {
+                            (-gap).max(0.)
+                        } else {
+                            360. * z + gap.min(0.)
+                        };
+                        y = (y - waist)
+                            .min(560. * z + gaps[3] - w / 2.)
+                            .max(-gaps[2] + w / 2.);
+                    }
+                    2 => {
+                        angle = std::f32::consts::PI;
+                        y = (-gap).max(0.);
+                    }
+                    _ => y = 560. * z + gap.min(0.),
+                }
+                x -= angle.sin() * waist;
+                y += angle.cos() * waist;
+            }
+            // Ease into and out of an edge pose around the feet.
+            for (value, target) in self.edge.iter_mut().zip([x - center, y - feet, angle]) {
+                *value += (target - *value) * blend;
+            }
+            x = center + self.edge[0];
+            y = feet + self.edge[1];
+            angle = self.edge[2];
+            match self.activity {
+                Activity::Sleep => {
+                    angle -= 0.14;
+                    h *= 0.90 + 0.01 * (t / 0.85).sin();
+                }
+                Activity::Eat(_) => h *= 0.96 + 0.035 * (t / 0.14).sin(),
+                Activity::Idle => {
+                    let bounce = if self.manifest.on.contains_key("click") {
+                        0.
+                    } else {
+                        pulse(t - self.click, 0.48)
+                    };
+                    let breath = (t * 2.1).sin();
+                    let age = t - self.idle_start;
+                    let p = pulse(age, 1.1);
+                    y += if walking {
+                        -5. * (t / 0.15).sin().abs()
+                    } else {
+                        5. * (t * 1.45).sin() - 18. * bounce
+                    };
+                    angle += 0.018 * (t * 1.1).sin();
+                    w *= 1. + 0.012 * breath + 0.055 * bounce;
+                    h *= 1. - 0.008 * breath + 0.055 * bounce;
+                    match self.idle.as_str() {
+                        "nod" => {
+                            y += 8. * p;
+                            h *= 1. - 0.018 * p;
+                        }
+                        "stretch" => {
+                            y -= 12. * p;
+                            h *= 1. + 0.045 * p;
+                            w *= 1. - 0.02 * p;
+                        }
+                        "shake" => angle += 0.045 * p * (age * 17.).sin(),
+                        "talk" => {
+                            y -= 6. * p;
+                            angle += 0.02 * p;
+                        }
+                        _ => (),
+                    }
+                }
+            }
+        }
+        let pose = Pose {
+            x: x - w / 2.,
+            y: y - h,
+            w,
+            h,
+            angle,
+        };
+        ui.set_sx(pose.x);
+        ui.set_sy(pose.y);
+        ui.set_sw(w);
+        ui.set_sh(h);
+        ui.set_tilt(angle.to_degrees());
+        pose.hit(&self.mask, cursor.0, cursor.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn embedded_character() {
+        let pet = Pet::load().unwrap();
+        assert!(pet.mask.width() > 0);
+        assert!(pet.images.contains_key(&pet.manifest.image));
+        for clip in pet.manifest.actions.values() {
+            assert!(clip.frames.iter().all(|path| pet.images.contains_key(path)));
+        }
+        assert_eq!(pet.line("   one  \r\n\n two  ", 1), "two");
+        assert_eq!(pet.line(" ", 0), pet.manifest.bubble_lines[0]);
+    }
+    #[test]
+    fn clip_boundaries() {
+        let mut c = Clip {
+            frames: vec!["a".into(), "b".into(), "c".into()],
+            fps: 10.,
+            looping: true,
+        };
+        assert_eq!(c.frame(0.1, false), Some("b"));
+        assert_eq!(c.frame(0.3, false), None);
+        assert_eq!(c.frame(0.7, true), Some("b"));
+        c.looping = false;
+        assert_eq!(c.frame(0.7, true), Some("c"));
+    }
+    #[test]
+    fn bounce_returns_to_idle() {
+        assert_eq!(pulse(0.24, 0.48), 1.);
+        assert_eq!(pulse(0.48, 0.48), 0.);
+    }
+    #[test]
+    fn rotated_hit() {
+        let mask = image::GrayImage::from_raw(2, 1, vec![0, 255]).unwrap();
+        let pose = Pose {
+            x: 0.,
+            y: 0.,
+            w: 20.,
+            h: 10.,
+            angle: std::f32::consts::PI,
+        };
+        assert!(pose.hit(&mask, 5., 15.));
+        assert!(!pose.hit(&mask, 15., 15.));
+        assert!(!pose.hit(&mask, 5., 5.));
+    }
+}

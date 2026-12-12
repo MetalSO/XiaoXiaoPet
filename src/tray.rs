@@ -1,0 +1,101 @@
+use crate::{config::Config, window};
+use slint::winit_030::winit::window::Window;
+use tray_icon::{
+    menu::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+    Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+};
+
+pub struct Tray {
+    _icon: TrayIcon,
+    toggle: MenuItem,
+    popup: Menu,
+    roam: CheckMenuItem,
+    top: CheckMenuItem,
+}
+
+fn item(id: &str, label: &str) -> MenuItem {
+    MenuItem::with_id(id, label, true, None)
+}
+
+impl Tray {
+    pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        let png = image::load_from_memory(include_bytes!("../assets/icons/tray.png"))?.into_rgba8();
+        let (w, h) = png.dimensions();
+        let toggle = item("toggle", "隐藏笑笑");
+        let menu = Menu::with_items(&[
+            &toggle,
+            &item("reset", "重置位置"),
+            &PredefinedMenuItem::separator(),
+            &item("quit", "退出"),
+        ])?;
+        let icon = TrayIconBuilder::new()
+            .with_icon(Icon::from_rgba(png.into_raw(), w, h)?)
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
+            .with_tooltip("笑笑桌宠")
+            .build()?;
+        let roam = CheckMenuItem::with_id("roam", "空闲时自由走动", true, false, None);
+        let top = CheckMenuItem::with_id("top", "始终置顶", true, false, None);
+        let popup = Menu::with_items(&[
+            &item("toggle", "隐藏"),
+            &item("reset", "重置位置"),
+            &PredefinedMenuItem::separator(),
+            &item("edit", "自定义气泡文字…"),
+            &item("eat", "吃饭"),
+            &item("sleep", "睡觉（点击唤醒）"),
+            &roam,
+            &PredefinedMenuItem::separator(),
+            &item("larger", "放大"),
+            &item("smaller", "缩小"),
+            &top,
+            &PredefinedMenuItem::separator(),
+            &item("quit", "退出"),
+        ])?;
+        Ok(Self {
+            _icon: icon,
+            toggle,
+            popup,
+            roam,
+            top,
+        })
+    }
+    pub fn show(&self, w: &Window, visible: bool) {
+        w.set_visible(visible);
+        if visible {
+            w.set_minimized(false);
+            w.focus_window();
+        }
+        self.toggle.set_text(if visible {
+            "隐藏笑笑"
+        } else {
+            "显示笑笑"
+        });
+    }
+    pub fn popup(&self, w: &Window, c: &Config) {
+        self.roam.set_checked(c.roam);
+        self.top.set_checked(c.always_on_top);
+        // The menu and HWND both belong to this event-loop thread.
+        unsafe {
+            self.popup
+                .show_context_menu_for_hwnd(window::hwnd(w) as isize, None);
+        }
+    }
+    pub fn event(&self) -> Option<String> {
+        if let Ok(event) = MenuEvent::receiver().try_recv() {
+            return Some(event.id.0);
+        }
+        while let Ok(e) = TrayIconEvent::receiver().try_recv() {
+            if matches!(
+                e,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                return Some("toggle".into());
+            }
+        }
+        None
+    }
+}

@@ -2,9 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::Mutex,
 };
-use tauri::{Manager, PhysicalPosition, WebviewWindow};
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -19,7 +17,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         let manifest: serde_json::Value =
-            serde_json::from_str(include_str!("../../assets/pets/xiaoxiao/manifest.json")).unwrap();
+            serde_json::from_str(include_str!("../assets/pets/xiaoxiao/manifest.json")).unwrap();
         Self {
             scale: manifest["defaultScale"]
                 .as_f64()
@@ -65,13 +63,18 @@ fn parse(data: &str, dpi: f64) -> serde_json::Result<Config> {
 
 pub struct Store {
     file: PathBuf,
-    config: Mutex<Config>,
+    config: Config,
 }
 impl Store {
-    pub fn open(window: &WebviewWindow) -> tauri::Result<Self> {
-        let file = window.path().app_config_dir()?.join("pet-config.json");
-        let legacy = window.path().config_dir()?.join("笑笑桌宠/pet-config.json");
-        Self::load(file, &legacy, window.scale_factor()?).map_err(Into::into)
+    pub fn open(dpi: f64) -> io::Result<Self> {
+        let dir = PathBuf::from(
+            std::env::var_os("APPDATA").ok_or_else(|| io::Error::other("missing APPDATA"))?,
+        );
+        Self::load(
+            dir.join("com.xiaoxiao.desktop-pet/pet-config.json"),
+            &dir.join("笑笑桌宠/pet-config.json"),
+            dpi,
+        )
     }
     fn load(file: PathBuf, legacy: &Path, dpi: f64) -> io::Result<Self> {
         let source = if file.try_exists()? {
@@ -101,16 +104,13 @@ impl Store {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Config::default(),
             Err(e) => return Err(e),
         };
-        Ok(Self {
-            file,
-            config: Mutex::new(config),
-        })
+        Ok(Self { file, config })
     }
     pub fn get(&self) -> Config {
-        self.config.lock().unwrap().clone()
+        self.config.clone()
     }
-    pub fn save(&self, config: Config) -> io::Result<()> {
-        let mut current = self.config.lock().unwrap();
+    pub fn save(&mut self, config: Config) -> io::Result<()> {
+        let current = &mut self.config;
         if *current == config && self.file.exists() {
             return Ok(());
         }
@@ -120,11 +120,6 @@ impl Store {
         fs::rename(tmp, &self.file)?;
         *current = config;
         Ok(())
-    }
-    pub fn remember(&self, pos: PhysicalPosition<i32>) -> io::Result<()> {
-        let mut c = self.get();
-        c.position = Some((pos.x, pos.y));
-        self.save(c)
     }
 }
 
@@ -139,7 +134,7 @@ mod tests {
         let file = dir.join("new.json");
         let data = r#"{"scale":1.2,"bounds":{"x":-200,"y":40},"bubbleText":"你好","roam":false,"alwaysOnTop":false}"#;
         fs::write(&old, data).unwrap();
-        let store = Store::load(file.clone(), &old, 1.5).unwrap();
+        let mut store = Store::load(file.clone(), &old, 1.5).unwrap();
         let mut c = store.get();
         assert_eq!(c.position, Some((-300, 60)));
         assert!(!c.roam && !c.always_on_top);
@@ -155,6 +150,14 @@ mod tests {
         );
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn current_format_keeps_physical_coordinates() {
+        let c=parse(r#"{"position":[-380,250],"scale":1.2,"bubbleText":"笑笑","alwaysOnTop":false,"roam":false}"#,1.75).unwrap();
+        assert_eq!(c.position, Some((-380, 250)));
+        assert_eq!(c.bubble_text, "笑笑");
+        assert!(!c.always_on_top && !c.roam);
+        assert_eq!(parse(&serde_json::to_string(&c).unwrap(), 1.).unwrap(), c);
     }
     #[test]
     fn limits() {

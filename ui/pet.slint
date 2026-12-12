@@ -1,0 +1,87 @@
+import { Button, TextEdit } from "std-widgets.slint";
+
+export component PetWindow inherits Window {
+    title: "笑笑桌宠";
+    background: transparent;
+    no-frame: true;
+    in property <bool> pinned: true;
+    always-on-top: pinned;
+    in property <float> zoom: 1;
+    width: 360px * zoom;
+    height: 560px * zoom;
+    default-font-family: "Microsoft YaHei UI";
+    in property <image> sprite;
+    in property <float> sx;
+    in property <float> sy;
+    in property <float> sw;
+    in property <float> sh;
+    in property <angle> tilt;
+    in property <string> line;
+    in property <bool> editing;
+    in-out property <string> draft;
+    callback finish(bool);
+    callback press();
+    callback menu();
+
+    Image {
+        source: root.sprite;
+        image-fit: fill;
+        x: root.sx * 1px;
+        y: root.sy * 1px;
+        width: root.sw * 1px;
+        height: root.sh * 1px;
+        transform-rotation: root.tilt;
+        transform-origin: { x: self.width / 2, y: self.height };
+    }
+    if root.line != "" && !root.editing : Rectangle {
+        width: min(parent.width - 24px, 286px, caption.preferred-width + 32px);
+        height: caption.preferred-width > self.width - 32px ? 60px : 40px;
+        y: max(6px, root.sy * 1px - self.height - 12px);
+        background: #fffffff5;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: #dadfea;
+        Text {
+            x: 16px;
+            width: parent.width - 32px;
+            text: root.line;
+            wrap: word-wrap;
+            overflow: elide;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: #172033;
+            font-size: 14px;
+        }
+        caption := Text { visible: false; text: root.line; font-size: 14px; }
+    }
+    TouchArea {
+        enabled: !root.editing;
+        mouse-cursor: grab;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                if e.button == PointerEventButton.left { root.press(); }
+                if e.button == PointerEventButton.right { root.menu(); }
+            }
+        }
+    }
+    if root.editing : Rectangle {
+        width: min(parent.width - 12px, 340px);
+        height: 288px;
+        background: #f8faff;
+        border-radius: 14px;
+        border-color: #cdd7e7;
+        border-width: 1px;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text { text: "自定义气泡文字"; font-size: 17px; font-weight: 700; color: #172033; }
+            Text { text: "每行一句，留空恢复默认。最多 4000 字。"; wrap: word-wrap; color: #50607b; font-size: 13px; }
+            TextEdit { text <=> root.draft; }
+            HorizontalLayout {
+                spacing: 8px;
+                Button { text: "取消"; clicked => { root.finish(false); } }
+                Button { text: "保存"; primary: true; clicked => { root.finish(true); } }
+            }
+        }
+    }
+}

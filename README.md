@@ -4,7 +4,7 @@
 
 **谁不想急头白脸地在自己桌面养一只笑笑呢？**
 
-这个项目使用 `Tauri 2 + Rust + TypeScript` 实现，把笑笑放进一个透明无边框窗口里。她会待在桌面上陪你写代码、发呆、摸鱼，也会在你点击她的时候蹦一下、冒出一句小台词。
+这个项目使用 `Rust + Slint` 实现，把笑笑放进一个透明无边框窗口里。她会待在桌面上陪你写代码、发呆、摸鱼，也会在你点击她的时候蹦一下、冒出一句小台词。
 
 ## 有什么好玩
 
@@ -20,20 +20,30 @@
 
 ## Windows 开发和打包
 
-需要 Node.js、Rust MSVC 工具链（版本见 rust-toolchain.toml）、Visual C++ Build Tools、Windows SDK 和 WebView2。
+需要 Windows、Rust MSVC 工具链（版本见 `rust-toolchain.toml`）、Visual C++ Build Tools 和 Windows SDK。界面使用 Slint 的 Winit 后端和 FemtoVG 渲染器，需要可用的 OpenGL 驱动。
 
-- 运行 `npm ci` 安装前端依赖。
-- 运行 `npm run dev` 构建前端并启动桌宠，修改代码后需重新运行。
-- 运行 `npm test` 检查 TypeScript、构建素材并执行 Rust 测试。
-- 运行 `npm run dist` 生成 Windows 便携版，输出到 `release/`。目标电脑需要 WebView2 运行时。
+```powershell
+cargo run
+cargo test
+cargo build --release
+```
+
+发布文件是 `target/release/xiaoxiao-pet.exe`。图标、界面和角色图片已嵌入程序，可单独复制这个文件，无需 Node.js 或 WebView2。
 
 ## 配置和源码
 
 配置保存在 `%APPDATA%\com.xiaoxiao.desktop-pet\pet-config.json`。新配置不存在时，会尝试从 `%APPDATA%\笑笑桌宠\pet-config.json` 导入台词、缩放、置顶、走动和位置。旧配置保留。多屏缩放条件下若位置有偏差，可在托盘菜单中重置位置。
 
-- `src-tauri/src/` 包含窗口、系统托盘、菜单和配置读写。
-- `src/renderer/` 包含页面、动画、鼠标命中检测和 Tauri 通信。
-- `assets/pets/xiaoxiao/` 包含角色图片和动作配置。
+| 文件 | 职责 |
+| --- | --- |
+| `src/main.rs` | 启动 Slint，绑定界面事件和定时器 |
+| `src/app.rs` | 协调点击、拖动、走动、待机、吃饭和睡觉 |
+| `src/pet.rs` | 加载角色、选择动作帧、计算姿态和像素命中 |
+| `src/window.rs` | 对接 Windows 工作区、鼠标和单实例唤回 |
+| `src/tray.rs` | 创建托盘和右键菜单 |
+| `src/config.rs` | 读取、迁移和保存用户设置 |
+| `ui/pet.slint` | 绘制角色、气泡和台词编辑器 |
+| `build.rs` | 校验动作绑定和帧路径，嵌入素材并编译界面 |
 
 ## 添加角色动作
 
@@ -52,7 +62,7 @@
 }
 ```
 
-将示例字段合并到已有配置中即可。帧按列表顺序播放，可以重复使用；拖动期间循环播放的动作绑定到 `drag`，设置 `loop: true`。拖动结束或取消后回到待机。未绑定动作时沿用原有互动。构建时会检查待机图、动作绑定和帧文件，缺失时会报告对应路径或动作名。使用 `npm run dev` 预览，使用 `npm run dist` 生成包含素材的 Windows 便携版。
+将示例字段合并到已有配置中即可。帧按列表顺序播放，可以重复使用；拖动期间循环播放的动作绑定到 `drag`，设置 `loop: true`。拖动结束或取消后回到待机。未绑定动作时沿用原有互动。构建时会检查待机图、动作绑定和帧文件，缺失时会报告对应路径或动作名。使用 `cargo run` 预览，修改素材后重新运行 `cargo build --release` 生成便携版。
 
 **喜欢的话可以给我点点star**  
 : P
