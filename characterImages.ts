@@ -2,11 +2,8 @@ import { statSync } from 'node:fs';
 import character from './assets/pets/xiaoxiao/manifest.json';
 import type { PetManifest } from './src/shared/types';
 import { resolve } from 'node:path';
-import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
-
-
 // Generate static imports so Vite emits only images used by the shipped character.
-function characterImages() {
+export function characterImages() {
   const moduleId = 'virtual:pet-images';
   const manifest = character as PetManifest;
   const actions = manifest.actions ?? {};
@@ -38,37 +35,3 @@ function characterImages() {
     }
   };
 }
-
-export default defineConfig({
-  main: {
-    plugins: [externalizeDepsPlugin()],
-    build: {
-      rollupOptions: {
-        input: resolve(__dirname, 'src/main/main.ts')
-      }
-    }
-  },
-  preload: {
-    plugins: [externalizeDepsPlugin()],
-    build: {
-      rollupOptions: {
-        input: resolve(__dirname, 'src/preload/preload.ts')
-      }
-    }
-  },
-  renderer: {
-    plugins: [characterImages()],
-    root: resolve(__dirname, 'src/renderer'),
-    publicDir: false,
-    server: {
-      fs: {
-        allow: [resolve(__dirname)]
-      }
-    },
-    build: {
-      rollupOptions: {
-        input: resolve(__dirname, 'src/renderer/index.html')
-      }
-    }
-  }
-});

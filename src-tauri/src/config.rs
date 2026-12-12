@@ -1,0 +1,166 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+use tauri::{Manager, PhysicalPosition, WebviewWindow};
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Config {
+    pub scale: f64,
+    pub bubble_text: String,
+    pub roam: bool,
+    pub always_on_top: bool,
+    pub position: Option<(i32, i32)>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../../assets/pets/xiaoxiao/manifest.json")).unwrap();
+        Self {
+            scale: manifest["defaultScale"]
+                .as_f64()
+                .unwrap_or(1.)
+                .clamp(0.7, 1.45),
+            bubble_text: String::new(),
+            roam: true,
+            always_on_top: true,
+            position: None,
+        }
+    }
+}
+
+pub fn zoom(value: f64) -> f64 {
+    (value * 100.).round().clamp(70., 145.) / 100.
+}
+
+fn parse(data: &str, dpi: f64) -> serde_json::Result<Config> {
+    #[derive(Deserialize)]
+    struct Legacy {
+        x: i32,
+        y: i32,
+    }
+    #[derive(Deserialize)]
+    struct File {
+        bounds: Option<Legacy>,
+        #[serde(flatten)]
+        config: Config,
+    }
+    let File { bounds, mut config } = serde_json::from_str(data)?;
+    if config.position.is_none() {
+        config.position = bounds.map(|b| {
+            (
+                (b.x as f64 * dpi).round() as i32,
+                (b.y as f64 * dpi).round() as i32,
+            )
+        });
+    }
+    config.scale = zoom(config.scale);
+    config.bubble_text = config.bubble_text.chars().take(4000).collect();
+    Ok(config)
+}
+
+pub struct Store {
+    file: PathBuf,
+    config: Mutex<Config>,
+}
+impl Store {
+    pub fn open(window: &WebviewWindow) -> tauri::Result<Self> {
+        let file = window.path().app_config_dir()?.join("pet-config.json");
+        let legacy = window.path().config_dir()?.join("笑笑桌宠/pet-config.json");
+        Self::load(file, &legacy, window.scale_factor()?).map_err(Into::into)
+    }
+    fn load(file: PathBuf, legacy: &Path, dpi: f64) -> io::Result<Self> {
+        let source = if file.try_exists()? {
+            file.as_path()
+        } else {
+            legacy
+        };
+        let config = match fs::read_to_string(source) {
+            Ok(data) => match parse(&data, dpi) {
+                Ok(c) => c,
+                Err(_) => {
+                    if source == file {
+                        fs::copy(
+                            source,
+                            file.with_extension(format!(
+                                "{}.bak",
+                                std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap_or_default()
+                                    .as_millis()
+                            )),
+                        )?;
+                    }
+                    Config::default()
+                }
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Config::default(),
+            Err(e) => return Err(e),
+        };
+        Ok(Self {
+            file,
+            config: Mutex::new(config),
+        })
+    }
+    pub fn get(&self) -> Config {
+        self.config.lock().unwrap().clone()
+    }
+    pub fn save(&self, config: Config) -> io::Result<()> {
+        let mut current = self.config.lock().unwrap();
+        if *current == config && self.file.exists() {
+            return Ok(());
+        }
+        fs::create_dir_all(self.file.parent().unwrap())?;
+        let tmp = self.file.with_extension("tmp");
+        fs::write(&tmp, serde_json::to_vec(&config)?)?;
+        fs::rename(tmp, &self.file)?;
+        *current = config;
+        Ok(())
+    }
+    pub fn remember(&self, pos: PhysicalPosition<i32>) -> io::Result<()> {
+        let mut c = self.get();
+        c.position = Some((pos.x, pos.y));
+        self.save(c)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn import_once() {
+        let dir = std::env::temp_dir().join(format!("xiaoxiao-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("old.json");
+        let file = dir.join("new.json");
+        let data = r#"{"scale":1.2,"bounds":{"x":-200,"y":40},"bubbleText":"你好","roam":false,"alwaysOnTop":false}"#;
+        fs::write(&old, data).unwrap();
+        let store = Store::load(file.clone(), &old, 1.5).unwrap();
+        let mut c = store.get();
+        assert_eq!(c.position, Some((-300, 60)));
+        assert!(!c.roam && !c.always_on_top);
+        assert_eq!(c.bubble_text, "你好");
+        c.bubble_text.clear();
+        store.save(c.clone()).unwrap();
+        assert_eq!(Store::load(file.clone(), &old, 1.).unwrap().get(), c);
+        assert_eq!(fs::read_to_string(old).unwrap(), data);
+        fs::write(&file, "{").unwrap();
+        assert_eq!(
+            Store::load(file, &dir, 1.).unwrap().get(),
+            Config::default()
+        );
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn limits() {
+        assert_eq!(zoom(0.3), 0.7);
+        assert_eq!(zoom(1.5), 1.45);
+        assert_eq!(zoom(1.1 + 0.1), 1.2);
+        assert_eq!(parse("{}", 1.).unwrap(), Config::default());
+    }
+}

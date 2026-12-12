@@ -1,51 +1,19 @@
 {
   "name": "xiaoxiao-desktop-pet",
   "version": "0.1.4",
-  "description": "笑笑桌宠首版：透明桌面窗口、单图轻动画、拖拽和气泡互动。",
-  "main": "out/main/main.js",
+  "description": "笑笑桌宠 · Windows Tauri 桌面应用",
   "author": "",
   "license": "MIT",
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "tsc --noEmit && electron-vite build",
-    "test": "npm run build && electron scripts/smoke.cjs",
-    "dist": "npm run build && electron-builder --win portable",
-    "postdist": "node scripts/prune-packages.cjs"
+    "build:ui": "tsc --noEmit && vite build",
+    "dev": "npm run build:ui && cargo run --release --manifest-path src-tauri/Cargo.toml",
+    "build": "npm run build:ui && cargo build --release --manifest-path src-tauri/Cargo.toml",
+    "test": "npm run build:ui && cargo test --release --manifest-path src-tauri/Cargo.toml",
+    "dist": "npm run build && node scripts/dist.cjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
-    "electron": "^33.2.1",
-    "electron-builder": "^25.1.8",
-    "electron-vite": "^3.0.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.5"
-  },
-  "build": {
-    "appId": "com.xiaoxiao.desktop-pet",
-    "productName": "笑笑桌宠",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "out/**/*",
-      "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "assets",
-        "to": "assets",
-        "filter": [
-          "icons/tray.png",
-          "icons/app.ico"
-        ]
-      }
-    ],
-    "win": {
-      "icon": "assets/icons/app.ico",
-      "target": "portable"
-    }
-  },
-  "dependencies": {
-    "koffi": "^3.5.0"
   }
 }
