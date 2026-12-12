@@ -32,6 +32,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_press(move || {
         let _ = press.send(Event::Press(window::cursor()));
     });
+    let release = tx.clone();
+    ui.on_release_pointer(move || {
+        let _ = release.send(Event::Release(window::cursor()));
+    });
+    let cancel = tx.clone();
+    ui.on_cancel_pointer(move || {
+        let _ = cancel.send(Event::Release(None));
+    });
     let menu = tx.clone();
     ui.on_menu(move || {
         let _ = menu.send(Event::Popup);

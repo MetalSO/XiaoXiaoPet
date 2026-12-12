@@ -41,21 +41,20 @@ struct Manifest {
 
 pub struct Pet {
     manifest: Manifest,
-    images: HashMap<String, Image>,
-    mask: image::GrayImage,
+    images: HashMap<String, (Image, image::GrayImage)>,
     current: String,
     edge: [f32; 3],
-    last_frame: f32,
+    last_frame: f64,
     pub activity: Activity,
-    pub click: f32,
-    pub idle_start: f32,
+    pub click: f64,
+    pub idle_start: f64,
     pub idle: String,
 }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Activity {
     Idle,
     Sleep,
-    Eat(f32),
+    Eat(f64),
 }
 
 #[derive(Default)]
@@ -96,27 +95,24 @@ impl Pet {
         let manifest: Manifest =
             serde_json::from_str(include_str!("../assets/pets/xiaoxiao/manifest.json"))?;
         let mut images = HashMap::new();
-        let mut mask = image::GrayImage::new(0, 0);
+
         for &(name, bytes) in FILES {
             let rgba = image::load_from_memory(bytes)?.into_rgba8();
             let (w, h) = rgba.dimensions();
-            if name == manifest.image {
-                mask =
-                    image::GrayImage::from_fn(w, h, |x, y| image::Luma([rgba.get_pixel(x, y)[3]]));
-            }
+            let mask =
+                image::GrayImage::from_fn(w, h, |x, y| image::Luma([rgba.get_pixel(x, y)[3]]));
             let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba.as_raw(), w, h);
-            images.insert(name.to_owned(), Image::from_rgba8(buf));
+            images.insert(name.to_owned(), (Image::from_rgba8(buf), mask));
         }
         Ok(Self {
             manifest,
             images,
-            mask,
             current: String::new(),
             edge: [0.; 3],
             last_frame: 0.,
             activity: Activity::Idle,
-            click: f32::NEG_INFINITY,
-            idle_start: f32::NEG_INFINITY,
+            click: f64::NEG_INFINITY,
+            idle_start: 0.,
             idle: String::new(),
         })
     }
@@ -136,7 +132,11 @@ impl Pet {
             lines[index % lines.len()].into()
         }
     }
-    pub fn idle(&mut self, now: f32, index: usize) {
+    pub fn cancel_idle(&mut self) {
+        self.idle.clear();
+        self.idle_start = 0.;
+    }
+    pub fn idle(&mut self, now: f64, index: usize) {
         let actions = &self.manifest.idle_actions;
         self.idle = actions
             .get(index % actions.len().max(1))
@@ -150,13 +150,18 @@ impl Pet {
             .get(self.manifest.on.get(event)?)?
             .frame(age, event == "drag")
     }
-    pub fn clicking(&self, now: f32) -> bool {
-        self.frame("click", now - self.click).is_some()
+    pub fn clicking(&self, now: f64) -> bool {
+        let age = (now - self.click) as f32;
+        if self.manifest.on.contains_key("click") {
+            self.frame("click", age).is_some()
+        } else {
+            (0.0..0.48).contains(&age)
+        }
     }
     pub fn render(
         &mut self,
         ui: &PetWindow,
-        t: f32,
+        t: f64,
         drag: Option<f32>,
         walking: bool,
         gaps: [f32; 4],
@@ -164,20 +169,21 @@ impl Pet {
     ) -> bool {
         let frame = match drag {
             Some(age) => self.frame("drag", age),
-            None => self.frame("click", t - self.click),
+            None => self.frame("click", (t - self.click) as f32),
         }
         .unwrap_or(&self.manifest.image);
         if self.current != frame {
-            ui.set_sprite(self.images[frame].clone());
+            ui.set_sprite(self.images[frame].0.clone());
             self.current = frame.to_owned();
         }
+        let mask = &self.images[&self.current].1;
         let z = ui.get_zoom();
         let mut h = 420. * z;
-        let mut w = h * self.mask.width() as f32 / self.mask.height() as f32;
+        let mut w = h * mask.width() as f32 / mask.height() as f32;
         let mut x = 180. * z;
         let mut y = 560. * z - 18.;
         let mut angle = 0.;
-        let blend = 1. - (-(t - self.last_frame) / 0.085).exp();
+        let blend = 1. - (-(t - self.last_frame) / 0.085).exp() as f32;
         self.last_frame = t;
         if drag.is_none() {
             let center = x;
@@ -220,24 +226,24 @@ impl Pet {
             match self.activity {
                 Activity::Sleep => {
                     angle -= 0.14;
-                    h *= 0.90 + 0.01 * (t / 0.85).sin();
+                    h *= 0.90 + 0.01 * ((t / 0.85).sin() as f32);
                 }
-                Activity::Eat(_) => h *= 0.96 + 0.035 * (t / 0.14).sin(),
+                Activity::Eat(_) => h *= 0.96 + 0.035 * ((t / 0.14).sin() as f32),
                 Activity::Idle => {
                     let bounce = if self.manifest.on.contains_key("click") {
                         0.
                     } else {
-                        pulse(t - self.click, 0.48)
+                        pulse((t - self.click) as f32, 0.48)
                     };
-                    let breath = (t * 2.1).sin();
-                    let age = t - self.idle_start;
+                    let breath = (t * 2.1).sin() as f32;
+                    let age = (t - self.idle_start) as f32;
                     let p = pulse(age, 1.1);
                     y += if walking {
-                        -5. * (t / 0.15).sin().abs()
+                        -5. * ((t / 0.15).sin() as f32).abs()
                     } else {
-                        5. * (t * 1.45).sin() - 18. * bounce
+                        5. * ((t * 1.45).sin() as f32) - 18. * bounce
                     };
-                    angle += 0.018 * (t * 1.1).sin();
+                    angle += 0.018 * ((t * 1.1).sin() as f32);
                     w *= 1. + 0.012 * breath + 0.055 * bounce;
                     h *= 1. - 0.008 * breath + 0.055 * bounce;
                     match self.idle.as_str() {
@@ -250,7 +256,7 @@ impl Pet {
                             h *= 1. + 0.045 * p;
                             w *= 1. - 0.02 * p;
                         }
-                        "shake" => angle += 0.045 * p * (age * 17.).sin(),
+                        "shake" if p > 0. => angle += 0.045 * p * (age * 17.).sin(),
                         "talk" => {
                             y -= 6. * p;
                             angle += 0.02 * p;
@@ -272,7 +278,7 @@ impl Pet {
         ui.set_sw(w);
         ui.set_sh(h);
         ui.set_tilt(angle.to_degrees());
-        pose.hit(&self.mask, cursor.0, cursor.1)
+        pose.hit(mask, cursor.0, cursor.1)
     }
 }
 
@@ -282,13 +288,25 @@ mod tests {
     #[test]
     fn embedded_character() {
         let pet = Pet::load().unwrap();
-        assert!(pet.mask.width() > 0);
+        assert!(pet.images[&pet.manifest.image].1.width() > 0);
         assert!(pet.images.contains_key(&pet.manifest.image));
         for clip in pet.manifest.actions.values() {
             assert!(clip.frames.iter().all(|path| pet.images.contains_key(path)));
         }
         assert_eq!(pet.line("   one  \r\n\n two  ", 1), "two");
         assert_eq!(pet.line(" ", 0), pet.manifest.bubble_lines[0]);
+    }
+    #[test]
+    fn interrupt_shake_and_bounce() {
+        let mut pet = Pet::load().unwrap();
+        pet.idle = "shake".into();
+        pet.cancel_idle();
+        assert!(pet.idle.is_empty() && pet.idle_start.is_finite());
+        if !pet.manifest.on.contains_key("click") {
+            pet.click = 1_000_000.;
+            assert!(pet.clicking(pet.click + 0.47));
+            assert!(!pet.clicking(pet.click + 0.49));
+        }
     }
     #[test]
     fn clip_boundaries() {

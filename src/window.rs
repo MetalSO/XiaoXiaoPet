@@ -19,33 +19,71 @@ pub fn hwnd(w: &Window) -> HWND {
     handle.hwnd.get() as HWND
 }
 
-pub fn cursor() -> Point {
+pub fn cursor() -> Option<Point> {
     let mut p = POINT::default();
-    unsafe { GetCursorPos(&mut p) };
-    (p.x, p.y)
+    (unsafe { GetCursorPos(&mut p) } != 0).then_some((p.x, p.y))
 }
 pub fn pressed() -> bool {
-    unsafe { GetAsyncKeyState(VK_LBUTTON as i32) < 0 }
+    unsafe {
+        let primary = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+            VK_RBUTTON
+        } else {
+            VK_LBUTTON
+        };
+        GetAsyncKeyState(primary as i32) < 0
+    }
 }
 
-pub fn position(w: &Window) -> Point {
-    let pos = w.outer_position().unwrap_or_default();
-    (pos.x, pos.y)
+pub fn position(w: &Window) -> Option<Point> {
+    let pos = w.outer_position().ok()?;
+    Some((pos.x, pos.y))
 }
 pub fn move_to(w: &Window, (x, y): Point) {
     w.set_outer_position(PhysicalPosition::new(x, y));
 }
 
-pub fn work_area(p: Point) -> RECT {
+fn monitor_info(p: Point) -> Option<(RECT, HMONITOR)> {
     let mut info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
     unsafe {
         let monitor = MonitorFromPoint(POINT { x: p.0, y: p.1 }, MONITOR_DEFAULTTONEAREST);
-        GetMonitorInfoW(monitor, &mut info);
+        if monitor.is_null() || GetMonitorInfoW(monitor, &mut info) == 0 {
+            return None;
+        }
+        Some((info.rcWork, monitor))
     }
-    info.rcWork
+}
+pub fn work_area(p: Point) -> Option<RECT> {
+    monitor_info(p).map(|(area, _)| area)
+}
+fn fit(start: i32, end: i32, window: i32, panel: i32, value: i32) -> i32 {
+    let offset = (window - panel) / 2;
+    let low = start - offset;
+    value.clamp(low, (end - panel - offset).max(low))
+}
+pub fn fit_editor(w: &Window) {
+    let Some((x, y)) = position(w) else { return };
+    let size = w.inner_size();
+    let (width, height) = (size.width as i32, size.height as i32);
+    let Some(area) = work_area((x + width / 2, y + height / 2)) else {
+        return;
+    };
+    let dpi = w.scale_factor();
+    let next = (
+        fit(
+            area.left,
+            area.right,
+            width,
+            width.min((340. * dpi).ceil() as i32),
+            x,
+        ),
+        fit(area.top, area.bottom, height, (288. * dpi).ceil() as i32, y),
+    );
+    if next != (x, y) {
+        move_to(w, next);
+    }
 }
 
 fn clamp(origin: i32, end: i32, offset: i32, pad: i32, value: i32) -> i32 {
@@ -54,25 +92,40 @@ fn clamp(origin: i32, end: i32, offset: i32, pad: i32, value: i32) -> i32 {
 }
 
 // Leave the torso reachable even if a monitor was disconnected since the last run.
-pub fn place(w: &Window, anchor: Option<Point>, scale: f64) -> Point {
-    let dpi = w.scale_factor();
+pub fn place(w: &Window, anchor: Option<Point>, scale: f64) -> Option<Point> {
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let initial = w.scale_factor() * scale;
+    let probe = anchor
+        .map(|(x, y)| {
+            (
+                x.saturating_add((180. * initial).round() as i32),
+                y.saturating_add((336. * initial).round() as i32),
+            )
+        })
+        .unwrap_or_default();
+    let (area, monitor) = monitor_info(probe)?;
+    let (mut horizontal, mut vertical) = (0, 0);
+    let dpi =
+        if unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut horizontal, &mut vertical) }
+            == 0
+            && horizontal > 0
+        {
+            horizontal as f64 / 96.
+        } else {
+            w.scale_factor()
+        };
     let px = |n: f64| (n * dpi).round() as i32;
     let (width, height) = (px(360. * scale), px(560. * scale));
     let (dx, dy) = (width / 2, height * 3 / 5);
-    let area = work_area(
-        anchor
-            .map(|(x, y)| (x.saturating_add(dx), y.saturating_add(dy)))
-            .unwrap_or_default(),
-    );
     let (x, y) = anchor.unwrap_or((area.right - width - px(36.), area.bottom - height - px(24.)));
     let p = (
         clamp(area.left, area.right, dx, px(24.), x),
         clamp(area.top, area.bottom, dy, px(24.), y),
     );
-    if anchor != Some(p) || position(w) != p {
+    if anchor != Some(p) || position(w) != Some(p) {
         move_to(w, p);
     }
-    p
+    Some(p)
 }
 
 pub struct Instance(HANDLE);
@@ -87,7 +140,9 @@ impl Instance {
             let exists = GetLastError() == ERROR_ALREADY_EXISTS;
             let instance = Self(event);
             if exists {
-                SetEvent(event);
+                if SetEvent(event) == 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
                 return Ok(None);
             }
             Ok(Some(instance))
@@ -122,4 +177,14 @@ fn keep_torso_on_monitor() {
     assert_eq!(clamp(-1920, 0, 180, 24, -3000), -2076);
     assert_eq!(clamp(-1920, 0, 180, 24, 100), -204);
     assert_eq!(clamp(0, 1080, 336, 24, 350), 350);
+}
+
+#[test]
+fn editor_stays_inside_work_area() {
+    for h in [392, 560, 812] {
+        for y in [-2000, 2000] {
+            let top = fit(-1080, 0, h, 288, y) + (h - 288) / 2;
+            assert!(top >= -1080 && top + 288 <= 0);
+        }
+    }
 }

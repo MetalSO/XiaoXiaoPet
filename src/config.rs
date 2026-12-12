@@ -62,6 +62,7 @@ fn parse(data: &str, dpi: f64) -> serde_json::Result<Config> {
 }
 
 pub struct Store {
+    dirty: bool,
     file: PathBuf,
     config: Config,
 }
@@ -82,10 +83,15 @@ impl Store {
         } else {
             legacy
         };
-        let config = match fs::read_to_string(source) {
-            Ok(data) => match parse(&data, dpi) {
-                Ok(c) => c,
-                Err(_) => {
+        let mut dirty = source != file;
+        let config = match fs::read(source) {
+            Ok(data) => match std::str::from_utf8(&data)
+                .ok()
+                .and_then(|data| parse(data, dpi).ok())
+            {
+                Some(c) => c,
+                None => {
+                    dirty = true;
                     if source == file {
                         fs::copy(
                             source,
@@ -104,20 +110,30 @@ impl Store {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Config::default(),
             Err(e) => return Err(e),
         };
-        Ok(Self { file, config })
+        Ok(Self {
+            file,
+            config,
+            dirty,
+        })
     }
     pub fn get(&self) -> Config {
         self.config.clone()
     }
     pub fn save(&mut self, config: Config) -> io::Result<()> {
         let current = &mut self.config;
-        if *current == config && self.file.exists() {
+        if !self.dirty && *current == config && self.file.exists() {
             return Ok(());
         }
         fs::create_dir_all(self.file.parent().unwrap())?;
-        let tmp = self.file.with_extension("tmp");
+        let tmp = self
+            .file
+            .with_extension(format!("{}.tmp", std::process::id()));
         fs::write(&tmp, serde_json::to_vec(&config)?)?;
-        fs::rename(tmp, &self.file)?;
+        if let Err(e) = fs::rename(&tmp, &self.file) {
+            let _ = fs::remove_file(tmp);
+            return Err(e);
+        }
+        self.dirty = false;
         *current = config;
         Ok(())
     }
@@ -142,13 +158,20 @@ mod tests {
         c.bubble_text.clear();
         store.save(c.clone()).unwrap();
         assert_eq!(Store::load(file.clone(), &old, 1.).unwrap().get(), c);
-        assert_eq!(fs::read_to_string(old).unwrap(), data);
+        assert_eq!(fs::read_to_string(&old).unwrap(), data);
         fs::write(&file, "{").unwrap();
         assert_eq!(
-            Store::load(file, &dir, 1.).unwrap().get(),
+            Store::load(file.clone(), &dir, 1.).unwrap().get(),
             Config::default()
         );
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+        fs::write(&file, [0xff, 0xfe]).unwrap();
+        let mut recovered = Store::load(file.clone(), &old, 1.).unwrap();
+        recovered.save(Config::default()).unwrap();
+        assert_eq!(
+            parse(&fs::read_to_string(file).unwrap(), 1.).unwrap(),
+            Config::default()
+        );
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
