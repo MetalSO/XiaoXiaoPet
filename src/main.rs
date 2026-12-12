@@ -3,6 +3,7 @@ mod app;
 mod audio;
 mod config;
 mod dance;
+mod motion;
 mod pet;
 mod tray;
 mod voice;
@@ -51,14 +52,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let _ = tx.send(Event::Finish(save));
     });
     ui.show()?;
-    let timer = slint::Timer::default();
+    let timer = std::rc::Rc::new(slint::Timer::default());
+    let interval_timer = std::rc::Rc::downgrade(&timer);
     let weak = ui.as_weak();
     timer.start(
         slint::TimerMode::Repeated,
-        std::time::Duration::from_millis(25),
+        state.tick_interval(),
         move || {
             if let Some(ui) = weak.upgrade() {
                 ui.window().with_winit_window(|w| state.tick(w, &ui, &rx));
+                if let Some(timer) = interval_timer.upgrade() {
+                    let interval = state.tick_interval();
+                    if timer.interval() != interval {
+                        timer.set_interval(interval);
+                    }
+                }
             }
         },
     );

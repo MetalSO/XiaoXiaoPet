@@ -138,12 +138,7 @@ impl Dance {
 
     pub fn render(&mut self, time: f32) -> (Image, &GrayImage) {
         let frame = self.frame(time);
-        for (alpha, rgba) in self
-            .mask
-            .as_mut()
-            .iter_mut()
-            .zip(frame.as_raw().chunks_exact(4))
-        {
+        for (alpha, rgba) in self.mask.as_mut().iter_mut().zip(frame.pixels()) {
             *alpha = rgba[3];
         }
         let buffer =
@@ -163,6 +158,6 @@ fn dance_returns_to_start() {
     for frame in [left, right] {
         assert!(frame
             .rows()
-            .all(|row| row.clone().next().unwrap()[3] == 0 && row.last().unwrap()[3] == 0));
+            .all(|mut row| row.next().unwrap()[3] == 0 && row.next_back().unwrap()[3] == 0));
     }
 }

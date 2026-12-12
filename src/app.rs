@@ -64,10 +64,9 @@ pub struct App {
     visible: bool,
     interactive: bool,
     line_end: f64,
-    next_walk: f64,
+    walk: crate::motion::Walk,
+    editor_origin: Option<Point>,
     next_idle: f64,
-    last_step: f64,
-    direction: i32,
     next_check: f64,
 }
 
@@ -84,6 +83,7 @@ impl App {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let store = Store::open(dpi)?;
         let config = store.get();
+        ui.set_text_limit(crate::config::MAX_TEXT_CHARS as i32);
         ui.set_zoom(config.scale as f32);
         ui.set_pinned(config.always_on_top);
         Ok(Self {
@@ -100,15 +100,14 @@ impl App {
             visible: true,
             interactive: true,
             line_end: 0.,
-            next_walk: 30.,
+            walk: Default::default(),
+            editor_origin: None,
             next_idle: 8.,
-            last_step: 0.,
-            direction: -1,
             next_check: 0.,
         })
     }
     fn save(&mut self, w: &Window) {
-        if let Some(pos) = window::position(w) {
+        if let Some(pos) = self.editor_origin.or_else(|| window::position(w)) {
             self.config.position = Some(pos);
         }
         if let Err(e) = self.store.save(self.config.clone()) {
@@ -122,24 +121,30 @@ impl App {
         ui.set_line(line.into());
         self.line_end = t + 3.2;
     }
+    fn close_editor(&mut self, w: &Window, ui: &PetWindow) {
+        ui.set_editing(false);
+        if let Some(origin) = self.editor_origin.take() {
+            window::place(w, Some(origin), self.config.scale);
+        }
+    }
     fn show(&mut self, w: &Window, ui: &PetWindow, visible: bool, t: f64) {
+        self.finish_press(w);
         self.visible = visible;
         if !visible {
             self.voice = None;
             ui.set_voice_status("".into());
         }
         self.tray.show(w, visible);
-        self.next_walk = t + 30.;
+        self.walk.defer(t);
         self.next_idle = t + 8.;
         if !visible && ui.get_editing() {
             self.resume_draft = true;
-            ui.set_editing(false);
+            self.close_editor(w, ui);
         }
-        self.press = None;
         ui.set_line("".into());
     }
     fn action(&mut self, w: &Window, ui: &PetWindow, id: &str, t: f64) {
-        self.next_walk = t + 30.;
+        self.walk.defer(t);
         match id {
             "toggle" => return self.show(w, ui, !self.visible, t),
             "quit" => {
@@ -148,7 +153,11 @@ impl App {
                 return;
             }
             "reset" => {
-                window::place(w, None, self.config.scale);
+                let reset = window::place(w, None, self.config.scale);
+                if ui.get_editing() {
+                    self.editor_origin = reset;
+                    window::fit_editor(w);
+                }
                 self.show(w, ui, true, t);
             }
             "edit" => {
@@ -156,6 +165,7 @@ impl App {
                     ui.set_draft(self.config.bubble_text.clone().into());
                 }
                 self.resume_draft = false;
+                self.editor_origin = window::position(w);
                 window::fit_editor(w);
                 ui.set_editing(true);
                 w.focus_window();
@@ -210,10 +220,13 @@ impl App {
                 self.config.always_on_top = !self.config.always_on_top;
                 ui.set_pinned(self.config.always_on_top);
             }
-            "larger" | "smaller" => {
+            "larger" | "smaller" | "actual" => {
                 let old = self.config.scale;
-                self.config.scale = zoom(old + if id == "larger" { 0.1 } else { -0.1 });
-                let delta = (old - self.config.scale) * w.scale_factor();
+                self.config.scale = match id {
+                    "actual" => 1.,
+                    "larger" => zoom(old + 0.1),
+                    _ => zoom(old - 0.1),
+                };
                 let Some((x, y)) = window::position(w) else {
                     self.config.scale = old;
                     return;
@@ -221,9 +234,11 @@ impl App {
                 ui.set_zoom(self.config.scale as f32);
                 window::place(
                     w,
-                    Some((
-                        x + (360. * delta).round() as i32,
-                        y + (560. * delta).round() as i32,
+                    Some(crate::motion::resized_origin(
+                        (x, y),
+                        w.scale_factor(),
+                        old,
+                        self.config.scale,
                     )),
                     self.config.scale,
                 );
@@ -269,6 +284,15 @@ impl App {
             ui.set_voice_busy(self.pet.voice.busy());
         }
     }
+    fn finish_press(&mut self, w: &Window) {
+        if self.press.take().is_some_and(|p| p.drag.is_some()) {
+            if let Some(pos) = window::position(w) {
+                if window::place(w, Some(pos), self.config.scale).is_some() {
+                    self.save(w);
+                }
+            }
+        }
+    }
     fn pointer(&mut self, w: &Window, ui: &PetWindow, t: f64, cursor: Point, released: bool) {
         let Some(p) = &mut self.press else { return };
         let was_dragging = p.drag.is_some();
@@ -293,11 +317,7 @@ impl App {
             return;
         }
         if p.drag.is_some() {
-            if let Some(pos) = window::position(w) {
-                if window::place(w, Some(pos), self.config.scale).is_some() {
-                    self.save(w);
-                }
-            }
+            self.finish_press(w);
         } else {
             self.pet.activity = Activity::Idle;
             self.pet.click = t;
@@ -306,7 +326,11 @@ impl App {
             self.speak(ui, t, None);
         }
         self.press = None;
-        self.next_walk = t + 30.;
+        self.walk.defer(t);
+    }
+
+    pub fn tick_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(if self.visible { 25 } else { 125 })
     }
 
     pub fn tick(&mut self, w: &Window, ui: &PetWindow, events: &std::sync::mpsc::Receiver<Event>) {
@@ -338,7 +362,7 @@ impl App {
             return;
         }
         for event in events.try_iter() {
-            self.next_walk = t + 30.;
+            self.walk.defer(t);
             match event {
                 Event::Press(cursor) if !ui.get_editing() => {
                     self.press = cursor
@@ -351,20 +375,21 @@ impl App {
                         });
                 }
                 Event::Release(Some(cursor)) => self.pointer(w, ui, t, cursor, true),
-                Event::Release(None) => self.press = None,
+                Event::Release(None) => self.finish_press(w),
                 Event::Popup if !ui.get_editing() => {
-                    self.press = None;
+                    self.finish_press(w);
                     self.tray.popup(w, &self.config);
                 }
                 Event::Finish(save) if ui.get_editing() => {
                     if save {
                         let draft = ui.get_draft();
                         let text = draft.trim();
-                        if text.chars().count() > 4000 {
+                        if draft.chars().count() > crate::config::MAX_TEXT_CHARS {
                             window::error("台词最多 4000 字，请缩短后再保存。");
                             continue;
                         }
                         let mut updated = self.config.clone();
+                        updated.position = self.editor_origin.or(updated.position);
                         updated.bubble_text = text.into();
                         if let Err(e) = self.store.save(updated.clone()) {
                             window::error(&format!("保存设置失败：{e}"));
@@ -372,23 +397,22 @@ impl App {
                         }
                         self.config = updated;
                     }
-                    ui.set_editing(false);
+                    self.close_editor(w, ui);
                     self.next_idle = t + 8.;
                 }
                 _ => (),
             }
         }
-        self.update_voice(w, ui);
-        let Some(cursor) = window::cursor() else {
-            self.press = None;
-            return;
-        };
-        if let Some(press) = &mut self.press {
+        let cursor = window::cursor();
+        if cursor.is_none() {
+            self.finish_press(w);
+        }
+        if let (Some(press), Some(cursor)) = (&mut self.press, cursor) {
             // The OS may report button-up before Slint dispatches the release event.
             if window::pressed() && press.released_at.is_none() {
                 self.pointer(w, ui, t, cursor, false);
             } else if t - *press.released_at.get_or_insert(t) > 0.15 {
-                self.press = None;
+                self.finish_press(w);
             }
         }
         if t >= self.line_end && !ui.get_line().is_empty() {
@@ -418,18 +442,17 @@ impl App {
         if done {
             ui.set_line("".into());
             self.pet.activity = Activity::Idle;
-            self.next_walk = t + 30.;
+            self.walk.defer(t);
         }
+        self.update_voice(w, ui);
         self.audio
             .update(self.config.music && self.voice.is_none(), self.pet.activity);
+        let Some(cursor) = cursor else { return };
         let free = !self.pet.voice.busy()
             && !ui.get_editing()
             && self.press.is_none()
             && self.pet.activity == Activity::Idle;
-        if t - self.last_step > 1. && t > self.next_walk {
-            self.next_walk = t;
-        }
-        let walking = free && self.config.roam && t >= self.next_walk;
+        let walking = self.walk.active(t, free && self.config.roam, random);
         let dpi = w.scale_factor() as f32;
         let size = w.inner_size();
         let Some(mut pos) = window::position(w) else {
@@ -450,18 +473,17 @@ impl App {
         let Some(area) = window::work_area((x + width / 2, y + height / 2)) else {
             return;
         };
-        if walking && t - self.last_step >= 0.05 {
-            if x <= area.left - width / 4 {
-                self.direction = 1;
-            }
-            if x >= area.right - width * 3 / 4 {
-                self.direction = -1;
-            }
-            x += self.direction * (3. * dpi).round() as i32;
-            window::move_to(w, (x, y));
-            self.last_step = t;
-            if t - self.next_walk >= 3.5 {
-                self.next_walk = t + 5. + (random() % 7) as f64;
+        if walking {
+            let next = self.walk.step(
+                t,
+                dpi.into(),
+                x,
+                area.left - width / 4,
+                area.right - width * 3 / 4,
+            );
+            if next != x {
+                x = next;
+                window::move_to(w, (x, y));
             }
         }
         if free && !walking && !self.pet.clicking(t) && t >= self.next_idle {

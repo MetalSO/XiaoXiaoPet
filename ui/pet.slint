@@ -20,6 +20,7 @@ export component PetWindow inherits Window {
     in property <string> voice-status;
     in property <bool> voice-busy;
     in property <bool> editing;
+    in property <int> text-limit;
     in-out property <string> draft;
     callback finish(bool);
     callback press();
@@ -127,6 +128,7 @@ export component PetWindow inherits Window {
         }
     }
     if root.line != "" && !root.editing : Rectangle {
+        x: (parent.width - self.width) / 2;
         width: min(parent.width - 24px, 286px, caption.preferred-width + 32px);
         height: caption.preferred-width > self.width - 32px ? 60px : 40px;
         y: max(6px, root.sy * 1px - self.height - 12px);
@@ -190,13 +192,22 @@ export component PetWindow inherits Window {
             VerticalLayout {
                 padding: 16px;
                 spacing: 10px;
-                Text { text: "自定义气泡文字"; font-size: 17px; font-weight: 700; color: #172033; }
-                Text { text: "每行一句，留空恢复默认。最多 4000 字。"; wrap: word-wrap; color: #50607b; font-size: 13px; }
-                editor := TextEdit { text <=> root.draft; }
+                HorizontalLayout {
+                    Text { text: "气泡台词"; font-size: 17px; font-weight: 700; color: #172033; }
+                    Text {
+                        text: root.draft.character-count + " / " + root.text-limit;
+                        color: root.draft.character-count > root.text-limit ? #b42336 : #50607b;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        font-size: 13px;
+                    }
+                }
+                Text { text: "每行一句，留空保存可恢复默认。"; wrap: word-wrap; color: #50607b; font-size: 13px; }
+                editor := TextEdit { text <=> root.draft; font-size: 14px; }
                 HorizontalLayout {
                     spacing: 8px;
                     Button { text: "取消"; clicked => { root.finish(false); } }
-                    Button { text: "保存"; primary: true; clicked => { root.finish(true); } }
+                    Button { text: "保存"; enabled: root.draft.character-count <= root.text-limit; primary: true; clicked => { root.finish(true); } }
                 }
             }
         }

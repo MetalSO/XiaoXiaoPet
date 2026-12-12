@@ -37,6 +37,8 @@ impl Default for Config {
     }
 }
 
+pub const MAX_TEXT_CHARS: usize = 4000;
+
 pub fn zoom(value: f64) -> f64 {
     (value * 100.).round().clamp(70., 145.) / 100.
 }
@@ -53,7 +55,7 @@ fn parse(data: &str, dpi: f64) -> serde_json::Result<Config> {
         #[serde(flatten)]
         config: Config,
     }
-    let File { bounds, mut config } = serde_json::from_str(data)?;
+    let File { bounds, mut config } = serde_json::from_str(data.trim_start_matches('\u{feff}'))?;
     if config.position.is_none() {
         config.position = bounds.map(|b| {
             (
@@ -63,7 +65,7 @@ fn parse(data: &str, dpi: f64) -> serde_json::Result<Config> {
         });
     }
     config.scale = zoom(config.scale);
-    config.bubble_text = config.bubble_text.chars().take(4000).collect();
+    config.bubble_text = config.bubble_text.chars().take(MAX_TEXT_CHARS).collect();
     Ok(config)
 }
 
@@ -134,8 +136,16 @@ impl Store {
         let tmp = self
             .file
             .with_extension(format!("{}.tmp", std::process::id()));
-        fs::write(&tmp, serde_json::to_vec(&config)?)?;
-        if let Err(e) = fs::rename(&tmp, &self.file) {
+        let data = serde_json::to_vec_pretty(&config)?;
+        let write = || -> io::Result<()> {
+            use io::Write;
+            let mut file = fs::File::create(&tmp)?;
+            file.write_all(&data)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&tmp, &self.file)
+        };
+        if let Err(e) = write() {
             let _ = fs::remove_file(tmp);
             return Err(e);
         }
@@ -190,6 +200,41 @@ mod tests {
         assert!(!c.always_on_top && !c.roam);
         assert_eq!(parse(&serde_json::to_string(&c).unwrap(), 1.).unwrap(), c);
     }
+    #[test]
+    fn windows_utf8_bom_and_unicode_length() {
+        let data = format!(
+            "\u{feff}{{\"bubbleText\":\"{}\",\"music\":true}}",
+            "笑😀".repeat(2001)
+        );
+        let config = parse(&data, 1.).unwrap();
+        assert!(config.music);
+        assert_eq!(config.bubble_text, "笑😀".repeat(2000));
+    }
+
+    #[test]
+    fn failed_replace_can_be_retried() {
+        let dir = std::env::temp_dir().join(format!("xiaoxiao-retry-{}", std::process::id()));
+        let file = dir.join("config.json");
+        fs::create_dir_all(&file).unwrap();
+        let mut store = Store {
+            dirty: false,
+            file: file.clone(),
+            config: Config::default(),
+        };
+        let changed = Config {
+            music: true,
+            ..Config::default()
+        };
+        assert!(store.save(changed.clone()).is_err());
+        assert!(!store.get().music);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir(&file).unwrap();
+        store.save(changed.clone()).unwrap();
+        assert_eq!(store.get(), changed);
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
     #[test]
     fn limits() {
         assert_eq!(zoom(0.3), 0.7);

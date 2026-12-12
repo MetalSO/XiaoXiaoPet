@@ -11,6 +11,9 @@ pub struct Tray {
     _icon: TrayIcon,
     toggle: MenuItem,
     popup: Menu,
+    larger: MenuItem,
+    smaller: MenuItem,
+    actual: MenuItem,
     music: CheckMenuItem,
     roam: CheckMenuItem,
     top: CheckMenuItem,
@@ -60,6 +63,9 @@ impl Tray {
         let music = CheckMenuItem::with_id("music", "背景音乐", true, false, None);
         let roam = CheckMenuItem::with_id("roam", "空闲时自由走动", true, false, None);
         let top = CheckMenuItem::with_id("top", "始终置顶", true, false, None);
+        let larger = item("larger", "放大");
+        let smaller = item("smaller", "缩小");
+        let actual = item("actual", "恢复至 100%");
         let popup = Menu::with_items(&[
             &item("toggle", "隐藏"),
             &item("reset", "重置位置"),
@@ -75,8 +81,9 @@ impl Tray {
             &roam,
             &music,
             &PredefinedMenuItem::separator(),
-            &item("larger", "放大"),
-            &item("smaller", "缩小"),
+            &larger,
+            &smaller,
+            &actual,
             &top,
             &PredefinedMenuItem::separator(),
             &item("quit", "退出"),
@@ -85,6 +92,9 @@ impl Tray {
             _icon: icon,
             toggle,
             popup,
+            larger,
+            smaller,
+            actual,
             music,
             roam,
             top,
@@ -111,6 +121,11 @@ impl Tray {
         });
     }
     pub fn popup(&self, w: &Window, c: &Config) {
+        self.larger.set_enabled(c.scale < 1.45);
+        self.smaller.set_enabled(c.scale > 0.7);
+        self.actual.set_enabled(c.scale != 1.);
+        self.actual
+            .set_text(format!("恢复至 100%（当前 {:.0}%）", c.scale * 100.));
         self.music.set_checked(c.music);
         self.roam.set_checked(c.roam);
         self.top.set_checked(c.always_on_top);
