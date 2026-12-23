@@ -1,6 +1,10 @@
 name: Windows checks
 
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
+
+concurrency:
+  group: windows-checks-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
