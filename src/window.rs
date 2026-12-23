@@ -58,34 +58,6 @@ fn monitor_info(p: Point) -> Option<(RECT, HMONITOR)> {
 pub fn work_area(p: Point) -> Option<RECT> {
     monitor_info(p).map(|(area, _)| area)
 }
-fn fit(start: i32, end: i32, window: i32, panel: i32, value: i32) -> i32 {
-    let offset = (window - panel) / 2;
-    let low = start - offset;
-    value.clamp(low, (end - panel - offset).max(low))
-}
-pub fn fit_editor(w: &Window) {
-    let Some((x, y)) = position(w) else { return };
-    let size = w.inner_size();
-    let (width, height) = (size.width as i32, size.height as i32);
-    let Some(area) = work_area((x + width / 2, y + height / 2)) else {
-        return;
-    };
-    let dpi = w.scale_factor();
-    let next = (
-        fit(
-            area.left,
-            area.right,
-            width,
-            width.min((340. * dpi).ceil() as i32),
-            x,
-        ),
-        fit(area.top, area.bottom, height, (288. * dpi).ceil() as i32, y),
-    );
-    if next != (x, y) {
-        move_to(w, next);
-    }
-}
-
 fn clamp(origin: i32, end: i32, offset: i32, pad: i32, value: i32) -> i32 {
     let min = origin + pad - offset;
     value.clamp(min, (end - pad - offset).max(min))
@@ -93,6 +65,14 @@ fn clamp(origin: i32, end: i32, offset: i32, pad: i32, value: i32) -> i32 {
 
 // Leave the torso reachable even if a monitor was disconnected since the last run.
 pub fn place(w: &Window, anchor: Option<Point>, scale: f64) -> Option<Point> {
+    let p = placement(w, anchor, scale)?;
+    if position(w) != Some(p) {
+        move_to(w, p);
+    }
+    Some(p)
+}
+
+pub fn placement(w: &Window, anchor: Option<Point>, scale: f64) -> Option<Point> {
     use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     let initial = w.scale_factor() * scale;
     let probe = anchor
@@ -122,9 +102,6 @@ pub fn place(w: &Window, anchor: Option<Point>, scale: f64) -> Option<Point> {
         clamp(area.left, area.right, dx, px(24.), x),
         clamp(area.top, area.bottom, dy, px(24.), y),
     );
-    if anchor != Some(p) || position(w) != Some(p) {
-        move_to(w, p);
-    }
     Some(p)
 }
 
@@ -177,14 +154,4 @@ fn keep_torso_on_monitor() {
     assert_eq!(clamp(-1920, 0, 180, 24, -3000), -2076);
     assert_eq!(clamp(-1920, 0, 180, 24, 100), -204);
     assert_eq!(clamp(0, 1080, 336, 24, 350), 350);
-}
-
-#[test]
-fn editor_stays_inside_work_area() {
-    for h in [392, 560, 812] {
-        for y in [-2000, 2000] {
-            let top = fit(-1080, 0, h, 288, y) + (h - 288) / 2;
-            assert!(top >= -1080 && top + 288 <= 0);
-        }
-    }
 }

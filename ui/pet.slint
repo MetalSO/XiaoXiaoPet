@@ -1,4 +1,9 @@
-import { Button, Slider, TextEdit } from "std-widgets.slint";
+import { Button, CheckBox, Slider, TabWidget, TextEdit } from "std-widgets.slint";
+
+global Swatches {
+    out property <[color]> fills: [#fffffff5, #ffe5ed, #fff0c7, #d8f6e8, #deefff, #eee5ff];
+    out property <[color]> inks: [#172033, #99234a, #854109, #09604b, #174d99, #643594];
+}
 
 component Bubble inherits Rectangle {
     in property <length> max-space;
@@ -6,8 +11,9 @@ component Bubble inherits Rectangle {
     in property <string> line;
     in property <color> ink;
     private property <length> pad: 16px * factor;
-    width: min(max-space, 286px * factor, caption.preferred-width + 2 * pad);
-    height: (caption.preferred-width > self.width - 2 * pad ? 60px : 40px) * factor;
+    private property <length> limit: min(max-space, 286px * factor);
+    width: min(limit, caption.preferred-width + 2 * pad);
+    height: (caption.preferred-width + 2 * pad > limit ? 60px : 40px) * factor;
     border-radius: pad;
     border-width: 1px;
     border-color: #dadfea;
@@ -29,16 +35,16 @@ component Palette inherits HorizontalLayout {
     in property <string> label;
     in property <[color]> colors-list;
     in-out property <int> selected;
-    height: 26px;
-    spacing: 2px;
+    height: 30px;
+    spacing: 16px;
     Text { text: root.label; color: #344563; font-size: 13px; vertical-alignment: center; }
     for shade[i] in root.colors-list : Rectangle {
-        width: 24px; height: 24px;
-        border-radius: 12px;
+        width: 30px; height: 30px;
+        border-radius: 15px;
         border-width: root.selected == i ? 2px : 0px;
         border-color: #3565d5;
         Rectangle {
-            width: 18px; height: 18px; border-radius: 9px;
+            width: 22px; height: 22px; border-radius: 11px;
             background: shade;
             border-color: #17203333; border-width: 1px;
         }
@@ -68,16 +74,9 @@ export component PetWindow inherits Window {
     in property <string> line;
     in property <string> voice-status;
     in property <bool> voice-busy;
-    in property <bool> editing;
-    in property <bool> styling;
     in-out property <float> bubble-size: 100;
     in-out property <int> bubble-color;
     in-out property <int> font-color;
-    private property <[color]> fills: [#fffffff5, #ffe5ed, #fff0c7, #d8f6e8, #deefff, #eee5ff];
-    private property <[color]> inks: [#172033, #99234a, #854109, #09604b, #174d99, #643594];
-    in property <int> text-limit;
-    in-out property <string> draft;
-    callback finish(bool);
     callback press();
     callback release-pointer();
     callback cancel-pointer();
@@ -182,13 +181,13 @@ export component PetWindow inherits Window {
             opacity: 1 - self.progress;
         }
     }
-    if root.line != "" && !root.editing : Bubble {
+    if root.line != "" : Bubble {
         y: max(6px, root.sy * 1px - self.height - 12px);
         max-space: parent.width - 24px;
         line: root.line;
         factor: root.bubble-size / 100;
-        background: root.fills[root.bubble-color];
-        ink: root.inks[root.font-color];
+        background: Swatches.fills[root.bubble-color];
+        ink: Swatches.inks[root.font-color];
     }
     if root.voice-status != "" : Rectangle {
         x: (parent.width - self.width) / 2;
@@ -206,7 +205,6 @@ export component PetWindow inherits Window {
         }
     }
     TouchArea {
-        enabled: !root.editing;
         mouse-cursor: grab;
         pointer-event(e) => {
             if e.kind == PointerEventKind.up && e.button == PointerEventButton.left { root.release-pointer(); }
@@ -217,94 +215,118 @@ export component PetWindow inherits Window {
             }
         }
     }
-    if root.editing && root.styling : FocusScope {
+}
+
+export component SettingsWindow inherits Window {
+    title: "笑笑桌宠 · 设置";
+    width: 480px;
+    height: 408px;
+    background: #f6f8fc;
+    always-on-top: true;
+    default-font-family: "Microsoft YaHei UI";
+    default-font-size: 14px;
+
+    in property <int> text-limit;
+    in-out property <string> draft;
+    in-out property <float> bubble-size: 100;
+    in-out property <int> bubble-color;
+    in-out property <int> font-color;
+    in-out property <float> pet-size: 100;
+    in-out property <bool> pinned;
+    in-out property <bool> music;
+    in-out property <bool> roam;
+    in-out property <bool> reset-position;
+    callback finish(bool);
+
+    FocusScope {
         init => { self.focus(); }
         key-pressed(e) => {
             if e.text == Key.Escape { root.finish(false); return accept; }
             return reject;
         }
-        Rectangle {
-            width: min(parent.width - 12px, 340px);
-            height: 288px;
-            background: #f8faff;
-            border-radius: 14px;
-            border-color: #cdd7e7;
-            border-width: 1px;
-            VerticalLayout {
-                padding: 12px; spacing: 7px;
-                HorizontalLayout {
-                    Text { text: "气泡外观"; font-size: 17px; font-weight: 700; color: #172033; vertical-alignment: center; }
-                    Button {
-                        text: "恢复默认";
-                        clicked => {
-                            root.bubble-size = 100;
-                            root.bubble-color = 0;
-                            root.font-color = 0;
+        VerticalLayout {
+            padding: 18px; spacing: 16px;
+            TabWidget {
+                Tab {
+                    title: "气泡外观";
+                    VerticalLayout {
+                        padding: 18px; spacing: 12px;
+                        Rectangle {
+                            background: #e6ecf5; border-radius: 10px;
+                            min-height: 76px;
+                            Bubble {
+                                max-space: parent.width - 12px;
+                                line: "你好呀，我是笑笑！";
+                                factor: root.bubble-size / 100;
+                                background: Swatches.fills[root.bubble-color];
+                                ink: Swatches.inks[root.font-color];
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 14px;
+                            Text { text: "气泡大小"; color: #344563; vertical-alignment: center; }
+                            Slider { minimum: 80; maximum: 120; step: 5; value <=> root.bubble-size; }
+                            Text { text: round(root.bubble-size) + "%"; width: 46px; color: #344563; horizontal-alignment: right; vertical-alignment: center; }
+                        }
+                        Palette { label: "字体颜色"; colors-list: Swatches.inks; selected <=> root.font-color; }
+                        Palette { label: "气泡颜色"; colors-list: Swatches.fills; selected <=> root.bubble-color; }
+                        HorizontalLayout {
+                            Rectangle {}
+                            Button {
+                                text: "恢复默认外观";
+                                clicked => {
+                                    root.bubble-size = 100;
+                                    root.bubble-color = 0;
+                                    root.font-color = 0;
+                                }
+                            }
                         }
                     }
                 }
-                Rectangle {
-                    background: #e6ecf5; border-radius: 10px;
-                    min-height: 60px;
-                    Bubble {
-                        max-space: parent.width - 8px;
-                        line: "你好呀，我是笑笑！";
-                        factor: root.bubble-size / 100;
-                        background: root.fills[root.bubble-color];
-                        ink: root.inks[root.font-color];
+                Tab {
+                    title: "气泡台词";
+                    VerticalLayout {
+                        padding: 18px; spacing: 12px;
+                        Text { text: "每行一句，留空保存即可恢复默认台词。"; color: #344563; }
+                        TextEdit { text <=> root.draft; font-size: 15px; }
+                        Text {
+                            text: root.draft.character-count + " / " + root.text-limit;
+                            color: root.draft.character-count > root.text-limit ? #b42336 : #50607b;
+                            horizontal-alignment: right;
+                        }
                     }
                 }
-                HorizontalLayout {
-                    spacing: 6px;
-                    Text { text: "气泡大小"; font-size: 13px; color: #344563; vertical-alignment: center; }
-                    Slider {
-                        minimum: 80; maximum: 120; step: 5;
-                        value <=> root.bubble-size;
+                Tab {
+                    title: "桌宠与行为";
+                    VerticalLayout {
+                        padding: 18px; spacing: 20px;
+                        HorizontalLayout {
+                            spacing: 10px; height: 36px;
+                            Text { text: "桌宠大小"; color: #344563; vertical-alignment: center; }
+                            Slider { minimum: 70; maximum: 145; step: 5; value <=> root.pet-size; }
+                            Text { text: round(root.pet-size) + "%"; width: 46px; color: #344563; vertical-alignment: center; }
+                            Button { text: "恢复 100%"; clicked => { root.pet-size = 100; } }
+                        }
+                        CheckBox { text: "始终置顶"; checked <=> root.pinned; }
+                        CheckBox { text: "空闲时自由走动"; checked <=> root.roam; }
+                        CheckBox { text: "背景音乐"; checked <=> root.music; }
+                        Rectangle { min-height: 1px; Rectangle { height: 1px; background: #dde3ef; } }
+                        CheckBox { text: "保存时重置桌宠位置"; checked <=> root.reset-position; }
                     }
-                    Text { text: round(root.bubble-size) + "%"; width: 38px; color: #344563; font-size: 13px; horizontal-alignment: right; vertical-alignment: center; }
-                }
-                Palette { label: "字体颜色"; colors-list: root.inks; selected <=> root.font-color; }
-                Palette { label: "气泡颜色"; colors-list: root.fills; selected <=> root.bubble-color; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Button { text: "取消"; clicked => { root.finish(false); } }
-                    Button { text: "保存"; primary: true; clicked => { root.finish(true); } }
                 }
             }
-        }
-    }
-    if root.editing && !root.styling : FocusScope {
-        key-pressed(e) => {
-            if e.text == Key.Escape { root.finish(false); return accept; }
-            return reject;
-        }
-        Rectangle {
-            init => { editor.focus(); }
-            width: min(parent.width - 12px, 340px);
-            height: 288px;
-            background: #f8faff;
-            border-radius: 14px;
-            border-color: #cdd7e7;
-            border-width: 1px;
-            VerticalLayout {
-                padding: 16px;
+            HorizontalLayout {
                 spacing: 10px;
-                HorizontalLayout {
-                    Text { text: "气泡台词"; font-size: 17px; font-weight: 700; color: #172033; }
-                    Text {
-                        text: root.draft.character-count + " / " + root.text-limit;
-                        color: root.draft.character-count > root.text-limit ? #b42336 : #50607b;
-                        horizontal-alignment: right;
-                        vertical-alignment: center;
-                        font-size: 13px;
-                    }
+                Text {
+                    text: root.draft.character-count > root.text-limit ? "气泡台词超出字数限制" : "";
+                    color: #b42336; vertical-alignment: center;
+                    horizontal-stretch: 1;
                 }
-                Text { text: "每行一句，留空保存可恢复默认。"; wrap: word-wrap; color: #50607b; font-size: 13px; }
-                editor := TextEdit { text <=> root.draft; font-size: 14px; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Button { text: "取消"; clicked => { root.finish(false); } }
-                    Button { text: "保存"; enabled: root.draft.character-count <= root.text-limit; primary: true; clicked => { root.finish(true); } }
+                Button { text: "取消"; clicked => { root.finish(false); } }
+                Button {
+                    text: "保存"; primary: true;
+                    enabled: root.draft.character-count <= root.text-limit;
+                    clicked => { root.finish(true); }
                 }
             }
         }

@@ -29,7 +29,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .select()?;
     let ui = PetWindow::new()?;
     let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() } as f64 / 96.;
-    let mut state = app::App::new(&ui, instance, dpi)?;
+    let settings = SettingsWindow::new()?;
     let (tx, rx) = std::sync::mpsc::channel();
     let press = tx.clone();
     ui.on_press(move || {
@@ -47,9 +47,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_menu(move || {
         let _ = menu.send(Event::Popup);
     });
-    ui.on_finish(move |save| {
+    let close = tx.clone();
+    settings.window().on_close_requested(move || {
+        let _ = close.send(Event::Finish(false));
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+    settings.on_finish(move |save| {
         let _ = tx.send(Event::Finish(save));
     });
+    let mut state = app::App::new(&ui, settings, instance, dpi)?;
     ui.show()?;
     let timer = std::rc::Rc::new(slint::Timer::default());
     let interval_timer = std::rc::Rc::downgrade(&timer);

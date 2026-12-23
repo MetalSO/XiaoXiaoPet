@@ -4,9 +4,12 @@ use crate::{
     tray::Tray,
     voice::{Effect, Voice},
     window::{self, Instance, Point},
-    PetWindow,
+    PetWindow, SettingsWindow,
 };
-use slint::winit_030::winit::window::Window;
+use slint::{
+    winit_030::{winit::window::Window, WinitWindowAccessor},
+    ComponentHandle,
+};
 use std::time::Instant;
 
 pub enum Event {
@@ -60,12 +63,12 @@ pub struct App {
     instance: Instance,
     start: Instant,
     press: Option<Press>,
-    resume_draft: bool,
+    settings: SettingsWindow,
+    resume_settings: bool,
     visible: bool,
     interactive: bool,
     line_end: f64,
     walk: crate::motion::Walk,
-    editor_origin: Option<Point>,
     next_idle: f64,
     next_check: f64,
 }
@@ -84,12 +87,13 @@ impl App {
 
     pub fn new(
         ui: &PetWindow,
+        settings: SettingsWindow,
         instance: Instance,
         dpi: f64,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let store = Store::open(dpi)?;
         let config = store.get();
-        ui.set_text_limit(crate::config::MAX_TEXT_CHARS as i32);
+        settings.set_text_limit(crate::config::MAX_TEXT_CHARS as i32);
         ui.set_zoom(config.scale as f32);
         ui.set_pinned(config.always_on_top);
         Self::apply_style(ui, &config);
@@ -103,18 +107,18 @@ impl App {
             instance,
             start: Instant::now(),
             press: None,
-            resume_draft: false,
+            settings,
+            resume_settings: false,
             visible: true,
             interactive: true,
             line_end: 0.,
             walk: Default::default(),
-            editor_origin: None,
             next_idle: 8.,
             next_check: 0.,
         })
     }
     fn save(&mut self, w: &Window) {
-        if let Some(pos) = self.editor_origin.or_else(|| window::position(w)) {
+        if let Some(pos) = window::position(w) {
             self.config.position = Some(pos);
         }
         if let Err(e) = self.store.save(self.config.clone()) {
@@ -128,13 +132,72 @@ impl App {
         ui.set_line(line.into());
         self.line_end = t + 3.2;
     }
-    fn close_editor(&mut self, w: &Window, ui: &PetWindow) {
-        Self::apply_style(ui, &self.config);
-        ui.set_editing(false);
-        if let Some(origin) = self.editor_origin.take() {
-            window::place(w, Some(origin), self.config.scale);
+    fn open_settings(&self) {
+        let panel = &self.settings;
+        if !panel.window().is_visible() {
+            let c = &self.config;
+            panel.set_draft(c.bubble_text.clone().into());
+            panel.set_bubble_size(c.bubble_size as f32);
+            panel.set_bubble_color(c.bubble_color);
+            panel.set_font_color(c.font_color);
+            panel.set_pet_size((c.scale * 100.).round() as f32);
+            panel.set_music(c.music);
+            panel.set_roam(c.roam);
+            panel.set_pinned(c.always_on_top);
+            panel.set_reset_position(false);
+            if let Err(e) = panel.show() {
+                window::error(&format!("打开设置失败：{e}"));
+                return;
+            }
         }
+        panel.window().with_winit_window(|w| {
+            w.set_minimized(false);
+            w.focus_window();
+        });
     }
+
+    fn save_settings(&mut self, w: &Window, ui: &PetWindow) -> Result<(), String> {
+        let panel = &self.settings;
+        let draft = panel.get_draft();
+        if draft.chars().count() > crate::config::MAX_TEXT_CHARS {
+            return Err("台词最多 4000 字，请缩短后再保存。".into());
+        }
+        let scale = zoom(panel.get_pet_size() as f64 / 100.);
+        let anchor = if panel.get_reset_position() {
+            None
+        } else {
+            let origin = window::position(w).ok_or("无法获取桌宠位置")?;
+            Some(crate::motion::resized_origin(
+                origin,
+                w.scale_factor(),
+                self.config.scale,
+                scale,
+            ))
+        };
+        let pos = window::placement(w, anchor, scale).ok_or("无法获取屏幕工作区")?;
+        let updated = Config {
+            bubble_text: draft.trim().into(),
+            bubble_size: panel.get_bubble_size().round() as i32,
+            bubble_color: panel.get_bubble_color(),
+            font_color: panel.get_font_color(),
+            music: panel.get_music(),
+            roam: panel.get_roam(),
+            always_on_top: panel.get_pinned(),
+            position: Some(pos),
+            scale,
+            ..self.config.clone()
+        };
+        self.store
+            .save(updated.clone())
+            .map_err(|e| format!("保存设置失败：{e}"))?;
+        self.config = updated;
+        Self::apply_style(ui, &self.config);
+        ui.set_zoom(scale as f32);
+        ui.set_pinned(self.config.always_on_top);
+        window::move_to(w, pos);
+        Ok(())
+    }
+
     fn show(&mut self, w: &Window, ui: &PetWindow, visible: bool, t: f64) {
         self.finish_press(w);
         self.visible = visible;
@@ -145,11 +208,15 @@ impl App {
         self.tray.show(w, visible);
         self.walk.defer(t);
         self.next_idle = t + 8.;
-        if !visible && ui.get_editing() {
-            if !ui.get_styling() {
-                self.resume_draft = true;
+        if !visible {
+            if self.settings.window().is_visible() {
+                self.resume_settings = self.settings.hide().is_ok();
             }
-            self.close_editor(w, ui);
+        } else if self.resume_settings {
+            self.resume_settings = false;
+            if let Err(e) = self.settings.show() {
+                window::error(&format!("恢复设置窗口失败：{e}"));
+            }
         }
         ui.set_line("".into());
     }
@@ -163,27 +230,10 @@ impl App {
                 return;
             }
             "reset" => {
-                let reset = window::place(w, None, self.config.scale);
-                if ui.get_editing() {
-                    self.editor_origin = reset;
-                    window::fit_editor(w);
-                }
+                window::place(w, None, self.config.scale);
                 self.show(w, ui, true, t);
             }
-            "edit" | "style" => {
-                ui.set_styling(id == "style");
-                if id == "edit" {
-                    if !self.resume_draft {
-                        ui.set_draft(self.config.bubble_text.clone().into());
-                    }
-                    self.resume_draft = false;
-                }
-                self.editor_origin = window::position(w);
-                window::fit_editor(w);
-                ui.set_editing(true);
-                w.focus_window();
-                return;
-            }
+            "settings" => return self.open_settings(),
             "eat" | "sleep" => {
                 self.pet.click = f64::NEG_INFINITY;
                 self.pet.activity = if id == "eat" {
@@ -202,7 +252,6 @@ impl App {
                 );
                 return;
             }
-            "music" => self.config.music = !self.config.music,
             "mimic" => {
                 self.config.mimic = !self.config.mimic;
                 self.tray.sync_voice(&self.config);
@@ -228,34 +277,6 @@ impl App {
                 self.speak(ui, t, Some(line));
                 return;
             }
-            "roam" => self.config.roam = !self.config.roam,
-            "top" => {
-                self.config.always_on_top = !self.config.always_on_top;
-                ui.set_pinned(self.config.always_on_top);
-            }
-            "larger" | "smaller" | "actual" => {
-                let old = self.config.scale;
-                self.config.scale = match id {
-                    "actual" => 1.,
-                    "larger" => zoom(old + 0.1),
-                    _ => zoom(old - 0.1),
-                };
-                let Some((x, y)) = window::position(w) else {
-                    self.config.scale = old;
-                    return;
-                };
-                ui.set_zoom(self.config.scale as f32);
-                window::place(
-                    w,
-                    Some(crate::motion::resized_origin(
-                        (x, y),
-                        w.scale_factor(),
-                        old,
-                        self.config.scale,
-                    )),
-                    self.config.scale,
-                );
-            }
             _ => {
                 let Some((effect, _, _)) = Effect::MENU.into_iter().find(|(_, key, _)| *key == id)
                 else {
@@ -268,7 +289,9 @@ impl App {
         self.save(w);
     }
     fn update_voice(&mut self, w: &Window, ui: &PetWindow) {
-        let enabled = self.config.mimic && !ui.get_editing() && self.pet.activity == Activity::Idle;
+        let enabled = self.config.mimic
+            && !self.settings.window().is_visible()
+            && self.pet.activity == Activity::Idle;
         if !enabled
             || self
                 .voice
@@ -377,7 +400,7 @@ impl App {
         for event in events.try_iter() {
             self.walk.defer(t);
             match event {
-                Event::Press(cursor) if !ui.get_editing() => {
+                Event::Press(cursor) => {
                     self.press = cursor
                         .zip(window::position(w))
                         .map(|(cursor, origin)| Press {
@@ -389,33 +412,18 @@ impl App {
                 }
                 Event::Release(Some(cursor)) => self.pointer(w, ui, t, cursor, true),
                 Event::Release(None) => self.finish_press(w),
-                Event::Popup if !ui.get_editing() => {
+                Event::Popup => {
                     self.finish_press(w);
-                    self.tray.popup(w, &self.config);
+                    self.tray.popup(w);
                 }
-                Event::Finish(save) if ui.get_editing() => {
+                Event::Finish(save) if self.settings.window().is_visible() => {
                     if save {
-                        let mut updated = self.config.clone();
-                        updated.position = self.editor_origin.or(updated.position);
-                        if ui.get_styling() {
-                            updated.bubble_size = ui.get_bubble_size().round() as i32;
-                            updated.bubble_color = ui.get_bubble_color();
-                            updated.font_color = ui.get_font_color();
-                        } else {
-                            let draft = ui.get_draft();
-                            if draft.chars().count() > crate::config::MAX_TEXT_CHARS {
-                                window::error("台词最多 4000 字，请缩短后再保存。");
-                                continue;
-                            }
-                            updated.bubble_text = draft.trim().into();
-                        }
-                        if let Err(e) = self.store.save(updated.clone()) {
-                            window::error(&format!("保存设置失败：{e}"));
+                        if let Err(e) = self.save_settings(w, ui) {
+                            window::error(&e);
                             continue;
                         }
-                        self.config = updated;
                     }
-                    self.close_editor(w, ui);
+                    let _ = self.settings.hide();
                     self.next_idle = t + 8.;
                 }
                 _ => (),
@@ -467,7 +475,7 @@ impl App {
             .update(self.config.music && self.voice.is_none(), self.pet.activity);
         let Some(cursor) = cursor else { return };
         let free = !self.pet.voice.busy()
-            && !ui.get_editing()
+            && !self.settings.window().is_visible()
             && self.press.is_none()
             && self.pet.activity == Activity::Idle;
         let walking = self.walk.active(t, free && self.config.roam, random);
@@ -477,12 +485,7 @@ impl App {
             return;
         };
         if t >= self.next_check && self.press.is_none() {
-            if ui.get_editing() {
-                window::fit_editor(w);
-                pos = window::position(w).unwrap_or(pos);
-            } else {
-                pos = window::place(w, Some(pos), self.config.scale).unwrap_or(pos);
-            }
+            pos = window::place(w, Some(pos), self.config.scale).unwrap_or(pos);
             self.next_check = t + 5.;
         }
         let (mut x, y) = pos;
@@ -525,7 +528,7 @@ impl App {
             .and_then(|p| p.drag)
             .map(|start| (t - start) as f32);
         let hit = self.pet.render(ui, t, drag, walking, gaps, local);
-        let interactive = ui.get_editing() || self.press.is_some() || hit;
+        let interactive = self.press.is_some() || hit;
         if interactive != self.interactive && w.set_cursor_hittest(interactive).is_ok() {
             self.interactive = interactive;
         }
