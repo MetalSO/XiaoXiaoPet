@@ -54,5 +54,7 @@ fn main() {
         .set_icon("assets/icons/app.ico")
         .compile()
         .unwrap();
-    slint_build::compile("ui/pet.slint").unwrap();
+    let config = slint_build::CompilerConfiguration::new()
+        .embed_resources(slint_build::EmbedResourcesKind::EmbedFiles);
+    slint_build::compile_with_config("ui/pet.slint", config).unwrap();
 }

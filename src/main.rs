@@ -30,6 +30,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let ui = PetWindow::new()?;
     let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() } as f64 / 96.;
     let settings = SettingsWindow::new()?;
+    settings.on_preview(|draft| preview_line(&draft).into());
     let (tx, rx) = std::sync::mpsc::channel();
     let press = tx.clone();
     ui.on_press(move || {
@@ -77,4 +78,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     slint::run_event_loop()?;
     Ok(())
+}
+
+fn preview_line(draft: &str) -> &str {
+    draft
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("你好呀，我是笑笑！")
+}
+
+#[test]
+fn preview_uses_first_nonempty_line() {
+    assert_eq!(preview_line("  \r\n 早呀！ \n晚安"), "早呀！");
+    assert_eq!(preview_line(" \n "), "你好呀，我是笑笑！");
 }

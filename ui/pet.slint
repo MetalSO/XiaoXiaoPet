@@ -47,6 +47,11 @@ component Palette inherits HorizontalLayout {
             width: 22px; height: 22px; border-radius: 11px;
             background: shade;
             border-color: #17203333; border-width: 1px;
+            if root.selected == i : Text {
+                text: "✓"; font-family: "Segoe UI Symbol"; font-size: 14px;
+                color: shade.green > 160 ? #172033 : white;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
         }
         TouchArea {
             mouse-cursor: pointer;
@@ -219,6 +224,8 @@ export component PetWindow inherits Window {
 
 export component SettingsWindow inherits Window {
     title: "笑笑桌宠 · 设置";
+    icon: @image-url("../assets/icons/tray.png");
+    pure callback preview(string) -> string;
     width: 480px;
     height: 408px;
     background: #f6f8fc;
@@ -255,8 +262,8 @@ export component SettingsWindow inherits Window {
                             background: #e6ecf5; border-radius: 10px;
                             min-height: 76px;
                             Bubble {
-                                max-space: parent.width - 12px;
-                                line: "你好呀，我是笑笑！";
+                                max-space: min(parent.width - 12px, 360px * root.pet-size / 100 - 24px);
+                                line: root.preview(root.draft);
                                 factor: root.bubble-size / 100;
                                 background: Swatches.fills[root.bubble-color];
                                 ink: Swatches.inks[root.font-color];
@@ -274,6 +281,7 @@ export component SettingsWindow inherits Window {
                             Rectangle {}
                             Button {
                                 text: "恢复默认外观";
+                                enabled: root.bubble-size != 100 || root.bubble-color != 0 || root.font-color != 0;
                                 clicked => {
                                     root.bubble-size = 100;
                                     root.bubble-color = 0;
@@ -305,7 +313,7 @@ export component SettingsWindow inherits Window {
                             Text { text: "桌宠大小"; color: #344563; vertical-alignment: center; }
                             Slider { minimum: 70; maximum: 145; step: 5; value <=> root.pet-size; }
                             Text { text: round(root.pet-size) + "%"; width: 46px; color: #344563; vertical-alignment: center; }
-                            Button { text: "恢复 100%"; clicked => { root.pet-size = 100; } }
+                            Button { text: "恢复 100%"; enabled: root.pet-size != 100; clicked => { root.pet-size = 100; } }
                         }
                         CheckBox { text: "始终置顶"; checked <=> root.pinned; }
                         CheckBox { text: "空闲时自由走动"; checked <=> root.roam; }

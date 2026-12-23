@@ -6,6 +6,7 @@ use crate::{
     window::{self, Instance, Point},
     PetWindow, SettingsWindow,
 };
+use slint::winit_030::winit::platform::windows::WindowExtWindows;
 use slint::{
     winit_030::{winit::window::Window, WinitWindowAccessor},
     ComponentHandle,
@@ -134,7 +135,7 @@ impl App {
     }
     fn open_settings(&self) {
         let panel = &self.settings;
-        if !panel.window().is_visible() {
+        if !panel.window().is_visible() && !self.resume_settings {
             let c = &self.config;
             panel.set_draft(c.bubble_text.clone().into());
             panel.set_bubble_size(c.bubble_size as f32);
@@ -145,12 +146,15 @@ impl App {
             panel.set_roam(c.roam);
             panel.set_pinned(c.always_on_top);
             panel.set_reset_position(false);
+        }
+        if !panel.window().is_visible() {
             if let Err(e) = panel.show() {
                 window::error(&format!("打开设置失败：{e}"));
                 return;
             }
         }
         panel.window().with_winit_window(|w| {
+            w.set_skip_taskbar(false);
             w.set_minimized(false);
             w.focus_window();
         });
@@ -213,10 +217,8 @@ impl App {
                 self.resume_settings = self.settings.hide().is_ok();
             }
         } else if self.resume_settings {
+            self.open_settings();
             self.resume_settings = false;
-            if let Err(e) = self.settings.show() {
-                window::error(&format!("恢复设置窗口失败：{e}"));
-            }
         }
         ui.set_line("".into());
     }
@@ -233,7 +235,12 @@ impl App {
                 window::place(w, None, self.config.scale);
                 self.show(w, ui, true, t);
             }
-            "settings" => return self.open_settings(),
+            "settings" => {
+                if !self.visible {
+                    self.show(w, ui, true, t);
+                }
+                return self.open_settings();
+            }
             "eat" | "sleep" => {
                 self.pet.click = f64::NEG_INFINITY;
                 self.pet.activity = if id == "eat" {

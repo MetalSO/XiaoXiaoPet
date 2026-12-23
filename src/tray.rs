@@ -44,6 +44,7 @@ impl Tray {
         let menu = Menu::with_items(&[
             &toggle,
             &voice,
+            &item("settings", "设置…"),
             &item("reset", "重置位置"),
             &PredefinedMenuItem::separator(),
             &item("quit", "退出"),
