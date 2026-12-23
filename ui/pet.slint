@@ -1,4 +1,53 @@
-import { Button, TextEdit } from "std-widgets.slint";
+import { Button, Slider, TextEdit } from "std-widgets.slint";
+
+component Bubble inherits Rectangle {
+    in property <length> max-space;
+    in property <float> factor;
+    in property <string> line;
+    in property <color> ink;
+    private property <length> pad: 16px * factor;
+    width: min(max-space, 286px * factor, caption.preferred-width + 2 * pad);
+    height: (caption.preferred-width > self.width - 2 * pad ? 60px : 40px) * factor;
+    border-radius: pad;
+    border-width: 1px;
+    border-color: #dadfea;
+    Text {
+        x: root.pad;
+        width: parent.width - 2 * root.pad;
+        text: root.line;
+        wrap: word-wrap;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: root.ink;
+        font-size: 14px * root.factor;
+    }
+    caption := Text { visible: false; text: root.line; font-size: 14px * root.factor; }
+}
+
+component Palette inherits HorizontalLayout {
+    in property <string> label;
+    in property <[color]> colors-list;
+    in-out property <int> selected;
+    height: 26px;
+    spacing: 2px;
+    Text { text: root.label; color: #344563; font-size: 13px; vertical-alignment: center; }
+    for shade[i] in root.colors-list : Rectangle {
+        width: 24px; height: 24px;
+        border-radius: 12px;
+        border-width: root.selected == i ? 2px : 0px;
+        border-color: #3565d5;
+        Rectangle {
+            width: 18px; height: 18px; border-radius: 9px;
+            background: shade;
+            border-color: #17203333; border-width: 1px;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.selected = i; }
+        }
+    }
+}
 
 export component PetWindow inherits Window {
     title: "笑笑桌宠";
@@ -20,6 +69,12 @@ export component PetWindow inherits Window {
     in property <string> voice-status;
     in property <bool> voice-busy;
     in property <bool> editing;
+    in property <bool> styling;
+    in-out property <float> bubble-size: 100;
+    in-out property <int> bubble-color;
+    in-out property <int> font-color;
+    private property <[color]> fills: [#fffffff5, #ffe5ed, #fff0c7, #d8f6e8, #deefff, #eee5ff];
+    private property <[color]> inks: [#172033, #99234a, #854109, #09604b, #174d99, #643594];
     in property <int> text-limit;
     in-out property <string> draft;
     callback finish(bool);
@@ -127,27 +182,13 @@ export component PetWindow inherits Window {
             opacity: 1 - self.progress;
         }
     }
-    if root.line != "" && !root.editing : Rectangle {
-        x: (parent.width - self.width) / 2;
-        width: min(parent.width - 24px, 286px, caption.preferred-width + 32px);
-        height: caption.preferred-width > self.width - 32px ? 60px : 40px;
+    if root.line != "" && !root.editing : Bubble {
         y: max(6px, root.sy * 1px - self.height - 12px);
-        background: #fffffff5;
-        border-radius: 16px;
-        border-width: 1px;
-        border-color: #dadfea;
-        Text {
-            x: 16px;
-            width: parent.width - 32px;
-            text: root.line;
-            wrap: word-wrap;
-            overflow: elide;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            color: #172033;
-            font-size: 14px;
-        }
-        caption := Text { visible: false; text: root.line; font-size: 14px; }
+        max-space: parent.width - 24px;
+        line: root.line;
+        factor: root.bubble-size / 100;
+        background: root.fills[root.bubble-color];
+        ink: root.inks[root.font-color];
     }
     if root.voice-status != "" : Rectangle {
         x: (parent.width - self.width) / 2;
@@ -176,7 +217,63 @@ export component PetWindow inherits Window {
             }
         }
     }
-    if root.editing : FocusScope {
+    if root.editing && root.styling : FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.finish(false); return accept; }
+            return reject;
+        }
+        Rectangle {
+            width: min(parent.width - 12px, 340px);
+            height: 288px;
+            background: #f8faff;
+            border-radius: 14px;
+            border-color: #cdd7e7;
+            border-width: 1px;
+            VerticalLayout {
+                padding: 12px; spacing: 7px;
+                HorizontalLayout {
+                    Text { text: "气泡外观"; font-size: 17px; font-weight: 700; color: #172033; vertical-alignment: center; }
+                    Button {
+                        text: "恢复默认";
+                        clicked => {
+                            root.bubble-size = 100;
+                            root.bubble-color = 0;
+                            root.font-color = 0;
+                        }
+                    }
+                }
+                Rectangle {
+                    background: #e6ecf5; border-radius: 10px;
+                    min-height: 60px;
+                    Bubble {
+                        max-space: parent.width - 8px;
+                        line: "你好呀，我是笑笑！";
+                        factor: root.bubble-size / 100;
+                        background: root.fills[root.bubble-color];
+                        ink: root.inks[root.font-color];
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text { text: "气泡大小"; font-size: 13px; color: #344563; vertical-alignment: center; }
+                    Slider {
+                        minimum: 80; maximum: 120; step: 5;
+                        value <=> root.bubble-size;
+                    }
+                    Text { text: round(root.bubble-size) + "%"; width: 38px; color: #344563; font-size: 13px; horizontal-alignment: right; vertical-alignment: center; }
+                }
+                Palette { label: "字体颜色"; colors-list: root.inks; selected <=> root.font-color; }
+                Palette { label: "气泡颜色"; colors-list: root.fills; selected <=> root.bubble-color; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button { text: "取消"; clicked => { root.finish(false); } }
+                    Button { text: "保存"; primary: true; clicked => { root.finish(true); } }
+                }
+            }
+        }
+    }
+    if root.editing && !root.styling : FocusScope {
         key-pressed(e) => {
             if e.text == Key.Escape { root.finish(false); return accept; }
             return reject;

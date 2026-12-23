@@ -66,26 +66,34 @@ impl Tray {
         let larger = item("larger", "放大");
         let smaller = item("smaller", "缩小");
         let actual = item("actual", "恢复至 100%");
+        let size = Submenu::with_items("桌宠大小", true, &[&larger, &smaller, &actual])?;
+        let settings = Submenu::with_items(
+            "设置",
+            true,
+            &[
+                &item("style", "气泡外观…"),
+                &item("edit", "自定义气泡文字…"),
+                &size,
+                &PredefinedMenuItem::separator(),
+                &voice,
+                &music,
+                &roam,
+                &top,
+                &PredefinedMenuItem::separator(),
+                &item("reset", "重置位置"),
+            ],
+        )?;
         let popup = Menu::with_items(&[
-            &item("toggle", "隐藏"),
-            &item("reset", "重置位置"),
-            &PredefinedMenuItem::separator(),
-            &item("edit", "自定义气泡文字…"),
             &item("eat", "吃饭"),
             &item("bath", "洗澡"),
             &item("swim", "游泳"),
             &item("dance", "跳舞"),
             &item("sing", "唱《国际歌》"),
-            &voice,
             &item("sleep", "睡觉（点击唤醒）"),
-            &roam,
-            &music,
             &PredefinedMenuItem::separator(),
-            &larger,
-            &smaller,
-            &actual,
-            &top,
+            &settings,
             &PredefinedMenuItem::separator(),
+            &item("toggle", "隐藏"),
             &item("quit", "退出"),
         ])?;
         Ok(Self {

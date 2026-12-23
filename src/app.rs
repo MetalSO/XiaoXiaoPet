@@ -76,6 +76,12 @@ fn random() -> usize {
 }
 
 impl App {
+    fn apply_style(ui: &PetWindow, config: &Config) {
+        ui.set_bubble_size(config.bubble_size as f32);
+        ui.set_bubble_color(config.bubble_color);
+        ui.set_font_color(config.font_color);
+    }
+
     pub fn new(
         ui: &PetWindow,
         instance: Instance,
@@ -86,6 +92,7 @@ impl App {
         ui.set_text_limit(crate::config::MAX_TEXT_CHARS as i32);
         ui.set_zoom(config.scale as f32);
         ui.set_pinned(config.always_on_top);
+        Self::apply_style(ui, &config);
         Ok(Self {
             voice: None,
             tray: Tray::new(&config)?,
@@ -122,6 +129,7 @@ impl App {
         self.line_end = t + 3.2;
     }
     fn close_editor(&mut self, w: &Window, ui: &PetWindow) {
+        Self::apply_style(ui, &self.config);
         ui.set_editing(false);
         if let Some(origin) = self.editor_origin.take() {
             window::place(w, Some(origin), self.config.scale);
@@ -138,7 +146,9 @@ impl App {
         self.walk.defer(t);
         self.next_idle = t + 8.;
         if !visible && ui.get_editing() {
-            self.resume_draft = true;
+            if !ui.get_styling() {
+                self.resume_draft = true;
+            }
             self.close_editor(w, ui);
         }
         ui.set_line("".into());
@@ -160,11 +170,14 @@ impl App {
                 }
                 self.show(w, ui, true, t);
             }
-            "edit" => {
-                if !self.resume_draft {
-                    ui.set_draft(self.config.bubble_text.clone().into());
+            "edit" | "style" => {
+                ui.set_styling(id == "style");
+                if id == "edit" {
+                    if !self.resume_draft {
+                        ui.set_draft(self.config.bubble_text.clone().into());
+                    }
+                    self.resume_draft = false;
                 }
-                self.resume_draft = false;
                 self.editor_origin = window::position(w);
                 window::fit_editor(w);
                 ui.set_editing(true);
@@ -382,15 +395,20 @@ impl App {
                 }
                 Event::Finish(save) if ui.get_editing() => {
                     if save {
-                        let draft = ui.get_draft();
-                        let text = draft.trim();
-                        if draft.chars().count() > crate::config::MAX_TEXT_CHARS {
-                            window::error("台词最多 4000 字，请缩短后再保存。");
-                            continue;
-                        }
                         let mut updated = self.config.clone();
                         updated.position = self.editor_origin.or(updated.position);
-                        updated.bubble_text = text.into();
+                        if ui.get_styling() {
+                            updated.bubble_size = ui.get_bubble_size().round() as i32;
+                            updated.bubble_color = ui.get_bubble_color();
+                            updated.font_color = ui.get_font_color();
+                        } else {
+                            let draft = ui.get_draft();
+                            if draft.chars().count() > crate::config::MAX_TEXT_CHARS {
+                                window::error("台词最多 4000 字，请缩短后再保存。");
+                                continue;
+                            }
+                            updated.bubble_text = draft.trim().into();
+                        }
                         if let Err(e) = self.store.save(updated.clone()) {
                             window::error(&format!("保存设置失败：{e}"));
                             continue;

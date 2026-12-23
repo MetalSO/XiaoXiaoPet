@@ -9,6 +9,9 @@ use std::{
 pub struct Config {
     pub scale: f64,
     pub bubble_text: String,
+    pub bubble_size: i32,
+    pub bubble_color: i32,
+    pub font_color: i32,
     pub music: bool,
     pub mimic: bool,
     pub voice: crate::voice::Effect,
@@ -22,6 +25,9 @@ impl Default for Config {
         Self {
             scale: crate::pet::default_scale(),
             bubble_text: String::new(),
+            bubble_size: 100,
+            bubble_color: 0,
+            font_color: 0,
             music: false,
             mimic: false,
             voice: Default::default(),
@@ -60,6 +66,12 @@ fn parse(data: &str, dpi: f64) -> serde_json::Result<Config> {
         });
     }
     config.scale = zoom(config.scale);
+    config.bubble_size = config.bubble_size.clamp(80, 120);
+    for index in [&mut config.bubble_color, &mut config.font_color] {
+        if !(0..6).contains(index) {
+            *index = 0;
+        }
+    }
     config.bubble_text = config.bubble_text.chars().take(MAX_TEXT_CHARS).collect();
     Ok(config)
 }
@@ -168,6 +180,9 @@ mod tests {
         assert_eq!(c.bubble_text, "你好");
         assert!(!c.music);
         c.music = true;
+        c.bubble_size = 115;
+        c.bubble_color = 3;
+        c.font_color = 5;
         c.bubble_text.clear();
         store.save(c.clone()).unwrap();
         assert_eq!(Store::load(file.clone(), &old, 1.).unwrap().get(), c);
@@ -232,6 +247,8 @@ mod tests {
 
     #[test]
     fn limits() {
+        let c = parse(r#"{"bubbleSize":150,"bubbleColor":6,"fontColor":-1}"#, 1.).unwrap();
+        assert_eq!((c.bubble_size, c.bubble_color, c.font_color), (120, 0, 0));
         assert_eq!(zoom(0.3), 0.7);
         assert_eq!(zoom(1.5), 1.45);
         assert_eq!(zoom(1.1 + 0.1), 1.2);
