@@ -30,7 +30,7 @@ fn seams(y: i32) -> (i32, i32) {
 
 impl Dance {
     pub fn new() -> Self {
-        let mut body = image::load_from_memory(include_bytes!("../assets/pets/xiaoxiao/idle.png"))
+        let mut body = image::load_from_memory(super::idle_png())
             .unwrap()
             .resize_exact(290, HEIGHT, image::imageops::FilterType::Triangle)
             .into_rgba8();

@@ -420,7 +420,7 @@ impl App {
         }
         let done = match self.pet.activity {
             Activity::Eat(end) => t >= end,
-            Activity::Dance(start) => t - start >= crate::dance::DURATION,
+            Activity::Dance(start) => t - start >= crate::pet::dance::DURATION,
             Activity::Bath(start) | Activity::Swim(start) => t - start >= 8.,
             Activity::Sing(start) => {
                 let age = t - start;

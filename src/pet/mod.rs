@@ -1,16 +1,27 @@
+pub mod dance;
+mod manifest;
+
 use crate::PetWindow;
-use serde::Deserialize;
+use manifest::{Clip, Manifest};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::LazyLock};
 
 const FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/frames.rs"));
+static MANIFEST: LazyLock<Manifest> = LazyLock::new(|| {
+    Manifest::parse(include_bytes!("../../assets/pet/manifest.json"))
+        .expect("manifest validated at build time")
+});
 
-#[derive(Deserialize)]
-struct Clip {
-    frames: Vec<String>,
-    fps: f32,
-    #[serde(rename = "loop", default)]
-    looping: bool,
+pub fn default_scale() -> f64 {
+    MANIFEST.default_scale.unwrap_or(1.).clamp(0.7, 1.45)
+}
+
+fn idle_png() -> &'static [u8] {
+    FILES
+        .iter()
+        .find(|(name, _)| *name == MANIFEST.image)
+        .expect("idle image embedded at build time")
+        .1
 }
 impl Clip {
     fn frame(&self, age: f32, drag: bool) -> Option<&str> {
@@ -27,22 +38,10 @@ impl Clip {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Manifest {
-    image: String,
-    bubble_lines: Vec<String>,
-    idle_actions: Vec<String>,
-    #[serde(default)]
-    actions: HashMap<String, Clip>,
-    #[serde(default)]
-    on: HashMap<String, String>,
-}
-
 pub struct Pet {
-    dance: Option<crate::dance::Dance>,
+    dance: Option<dance::Dance>,
     pub voice: crate::voice::Status,
-    manifest: Manifest,
+    manifest: &'static Manifest,
     images: HashMap<String, (Image, image::GrayImage)>,
     current: String,
     edge: [f32; 3],
@@ -98,8 +97,6 @@ fn pulse(age: f32, duration: f32) -> f32 {
 
 impl Pet {
     pub fn load() -> Result<Self, Box<dyn std::error::Error>> {
-        let manifest: Manifest =
-            serde_json::from_str(include_str!("../assets/pets/xiaoxiao/manifest.json"))?;
         let mut images = HashMap::new();
 
         for &(name, bytes) in FILES {
@@ -113,7 +110,7 @@ impl Pet {
         Ok(Self {
             dance: None,
             voice: Default::default(),
-            manifest,
+            manifest: &MANIFEST,
             images,
             current: String::new(),
             edge: [0.; 3],
@@ -197,7 +194,7 @@ impl Pet {
         .unwrap_or(&self.manifest.image);
         let mask = if let (Activity::Dance(start), None) = (self.activity, drag) {
             self.current.clear();
-            let dance = self.dance.get_or_insert_with(crate::dance::Dance::new);
+            let dance = self.dance.get_or_insert_with(dance::Dance::new);
             let (image, mask) = dance.render((t - start) as f32);
             ui.set_sprite(image);
             mask

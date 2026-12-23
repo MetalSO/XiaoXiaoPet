@@ -19,13 +19,8 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let manifest: serde_json::Value =
-            serde_json::from_str(include_str!("../assets/pets/xiaoxiao/manifest.json")).unwrap();
         Self {
-            scale: manifest["defaultScale"]
-                .as_f64()
-                .unwrap_or(1.)
-                .clamp(0.7, 1.45),
+            scale: crate::pet::default_scale(),
             bubble_text: String::new(),
             music: false,
             mimic: false,
