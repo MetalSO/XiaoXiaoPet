@@ -41,8 +41,10 @@ rustup component add rustfmt clippy
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-cargo build --locked --release
+.\scripts\rebuild.ps1
 ```
+
+更新项目后，用 `.\scripts\rebuild.ps1` 重建发布版，或用 `.\scripts\rebuild.ps1 -Profile dev` 重建调试版。脚本先让 Cargo 清理本地 `target/` 中笑笑桌宠对应模式的旧产物，再重新编译。第三方依赖、另一种构建模式和 `release/` 中的历史发布包会保留。清理只随脚本执行，直接运行 `cargo run` 或 `cargo build` 仍使用增量构建。
 
 发布文件是 `target/release/xiaoxiao-pet.exe`。图标、界面、音频和角色图片已嵌入程序，可单独复制这个文件，无需 Node.js 或 WebView2。
 
