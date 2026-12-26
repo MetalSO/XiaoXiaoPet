@@ -6,6 +6,7 @@ mod motion;
 mod pet;
 mod tray;
 mod voice;
+mod wardrobe;
 mod window;
 slint::include_modules!();
 
@@ -49,6 +50,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let _ = menu.send(Event::Popup);
     });
     let close = tx.clone();
+    let wardrobe = WardrobeWindow::new()?;
+    let choose = tx.clone();
+    wardrobe.on_select(move |action, index| {
+        let _ = choose.send(Event::Select(action.to_string(), index as usize));
+    });
+    let apply = tx.clone();
+    wardrobe.on_finish(move |save| {
+        let _ = apply.send(Event::Dress(save));
+    });
+    let dismiss = tx.clone();
+    wardrobe.window().on_close_requested(move || {
+        let _ = dismiss.send(Event::Dress(false));
+        slint::CloseRequestResponse::KeepWindowShown
+    });
     settings.window().on_close_requested(move || {
         let _ = close.send(Event::Finish(false));
         slint::CloseRequestResponse::KeepWindowShown
@@ -56,7 +71,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     settings.on_finish(move |save| {
         let _ = tx.send(Event::Finish(save));
     });
-    let mut state = app::App::new(&ui, settings, instance, dpi)?;
+    let mut state = app::App::new(&ui, settings, wardrobe, instance, dpi)?;
     ui.show()?;
     let timer = std::rc::Rc::new(slint::Timer::default());
     let interval_timer = std::rc::Rc::downgrade(&timer);

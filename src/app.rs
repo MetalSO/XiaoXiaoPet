@@ -1,6 +1,6 @@
 use crate::{
     config::{zoom, Config, Store},
-    pet::{Activity, Pet},
+    pet::{style::Stance, Activity, Pet},
     tray::Tray,
     voice::{Effect, Voice},
     window::{self, Instance, Point},
@@ -18,6 +18,8 @@ pub enum Event {
     Release(Option<Point>),
     Popup,
     Finish(bool),
+    Select(String, usize),
+    Dress(bool),
 }
 struct Press {
     cursor: Point,
@@ -54,7 +56,14 @@ fn drag_threshold_scales_and_stays_latched() {
     assert_eq!(p.drag, Some(2.));
 }
 
+enum Interaction {
+    Follow(f64),
+    Drop { start: f64, origin: i32 },
+    Perch(window::Ledge),
+}
 pub struct App {
+    interaction: Option<Interaction>,
+    last_tick: f64,
     voice: Option<Voice>,
     audio: crate::audio::Player,
     store: Store,
@@ -65,12 +74,16 @@ pub struct App {
     start: Instant,
     press: Option<Press>,
     settings: SettingsWindow,
+    wardrobe: crate::wardrobe::Wardrobe,
+    resume_wardrobe: bool,
     resume_settings: bool,
     visible: bool,
     interactive: bool,
     line_end: f64,
     walk: crate::motion::Walk,
     next_idle: f64,
+    quiet_since: f64,
+    last_cursor: Option<Point>,
     next_check: f64,
 }
 
@@ -89,6 +102,7 @@ impl App {
     pub fn new(
         ui: &PetWindow,
         settings: SettingsWindow,
+        wardrobe: crate::WardrobeWindow,
         instance: Instance,
         dpi: f64,
     ) -> Result<Self, Box<dyn std::error::Error>> {
@@ -98,23 +112,31 @@ impl App {
         ui.set_zoom(config.scale as f32);
         ui.set_pinned(config.always_on_top);
         Self::apply_style(ui, &config);
+        let mut pet = Pet::load()?;
+        pet.dress(config.look);
         Ok(Self {
+            interaction: None,
+            last_tick: 0.,
             voice: None,
             tray: Tray::new(&config)?,
             audio: Default::default(),
             store,
             config,
-            pet: Pet::load()?,
+            pet,
             instance,
             start: Instant::now(),
             press: None,
             settings,
+            wardrobe: crate::wardrobe::Wardrobe::new(wardrobe),
+            resume_wardrobe: false,
             resume_settings: false,
             visible: true,
             interactive: true,
             line_end: 0.,
             walk: Default::default(),
             next_idle: 8.,
+            quiet_since: 0.,
+            last_cursor: None,
             next_check: 0.,
         })
     }
@@ -160,6 +182,24 @@ impl App {
         });
     }
 
+    fn open_wardrobe(&mut self) {
+        if !self.wardrobe.panel.window().is_visible() && !self.resume_wardrobe {
+            self.wardrobe.begin(&self.config);
+        }
+        let panel = &self.wardrobe.panel;
+        if let Err(e) = panel.show() {
+            window::error(&format!("打开衣柜失败：{e}"));
+            return;
+        }
+        panel.window().with_winit_window(|w| {
+            w.set_skip_taskbar(false);
+            w.set_minimized(false);
+            w.focus_window();
+        });
+    }
+    fn editing(&self) -> bool {
+        self.wardrobe.panel.window().is_visible() || self.settings.window().is_visible()
+    }
     fn save_settings(&mut self, w: &Window, ui: &PetWindow) -> Result<(), String> {
         let panel = &self.settings;
         let draft = panel.get_draft();
@@ -216,15 +256,50 @@ impl App {
             if self.settings.window().is_visible() {
                 self.resume_settings = self.settings.hide().is_ok();
             }
-        } else if self.resume_settings {
-            self.open_settings();
-            self.resume_settings = false;
+            if self.wardrobe.panel.window().is_visible() {
+                self.resume_wardrobe = self.wardrobe.panel.hide().is_ok();
+            }
+        } else {
+            if self.resume_settings {
+                self.open_settings();
+                self.resume_settings = false;
+            }
+            if self.resume_wardrobe {
+                self.open_wardrobe();
+                self.resume_wardrobe = false;
+            }
         }
         ui.set_line("".into());
     }
     fn action(&mut self, w: &Window, ui: &PetWindow, id: &str, t: f64) {
         self.walk.defer(t);
+        self.quiet_since = t;
+        self.interaction = None;
         match id {
+            "follow" | "fall" | "perch" => {
+                let Some((_, origin)) = window::position(w) else {
+                    return;
+                };
+                self.pet.cancel_idle();
+                self.pet.activity = Activity::Idle;
+                self.pet.click = f64::NEG_INFINITY;
+                self.next_idle = t + 12.;
+                ui.set_line("".into());
+                self.interaction = match id {
+                    "follow" => Some(Interaction::Follow(t + 10.)),
+                    "fall" => Some(Interaction::Drop { start: t, origin }),
+                    _ => {
+                        if let Some(ledge) = window::Ledge::find(w) {
+                            self.pet.activity = Activity::Rest(Stance::Sit);
+                            Some(Interaction::Perch(ledge))
+                        } else {
+                            self.speak(ui, t, Some("把一个窗口往下挪，给我留个座吧！"));
+                            None
+                        }
+                    }
+                };
+                return;
+            }
             "toggle" => return self.show(w, ui, !self.visible, t),
             "quit" => {
                 self.save(w);
@@ -235,11 +310,28 @@ impl App {
                 window::place(w, None, self.config.scale);
                 self.show(w, ui, true, t);
             }
-            "settings" => {
+            "wardrobe" | "settings" => {
                 if !self.visible {
                     self.show(w, ui, true, t);
                 }
+                if id == "wardrobe" {
+                    return self.open_wardrobe();
+                }
                 return self.open_settings();
+            }
+            "auto" | "stand" | "side" | "sit" | "lie" => {
+                self.pet.cancel_idle();
+                self.pet.click = f64::NEG_INFINITY;
+                self.pet.activity = match id {
+                    "stand" => Activity::Rest(Stance::Stand),
+                    "side" => Activity::Rest(Stance::Side),
+                    "sit" => Activity::Rest(Stance::Sit),
+                    "lie" => Activity::Rest(Stance::Lie),
+                    _ => Activity::Idle,
+                };
+                self.next_idle = t + 8.;
+                ui.set_line("".into());
+                return;
             }
             "eat" | "sleep" => {
                 self.pet.click = f64::NEG_INFINITY;
@@ -296,9 +388,7 @@ impl App {
         self.save(w);
     }
     fn update_voice(&mut self, w: &Window, ui: &PetWindow) {
-        let enabled = self.config.mimic
-            && !self.settings.window().is_visible()
-            && self.pet.activity == Activity::Idle;
+        let enabled = self.config.mimic && !self.editing() && self.pet.activity == Activity::Idle;
         if !enabled
             || self
                 .voice
@@ -362,13 +452,12 @@ impl App {
         if p.drag.is_some() {
             self.finish_press(w);
         } else {
-            self.pet.activity = Activity::Idle;
-            self.pet.click = t;
+            self.pet.react(t, random());
             self.next_idle = t + 8.;
-            self.pet.cancel_idle();
             self.speak(ui, t, None);
         }
         self.press = None;
+        self.quiet_since = t;
         self.walk.defer(t);
     }
 
@@ -378,6 +467,7 @@ impl App {
 
     pub fn tick(&mut self, w: &Window, ui: &PetWindow, events: &std::sync::mpsc::Receiver<Event>) {
         let t = self.start.elapsed().as_secs_f64();
+        let dt = (t - std::mem::replace(&mut self.last_tick, t)).min(0.1);
         if self.next_check == 0. {
             if window::place(w, self.config.position, self.config.scale).is_none() {
                 return;
@@ -408,6 +498,7 @@ impl App {
             self.walk.defer(t);
             match event {
                 Event::Press(cursor) => {
+                    self.interaction = None;
                     self.press = cursor
                         .zip(window::position(w))
                         .map(|(cursor, origin)| Press {
@@ -422,6 +513,26 @@ impl App {
                 Event::Popup => {
                     self.finish_press(w);
                     self.tray.popup(w);
+                }
+                Event::Select(action, index) if self.wardrobe.panel.window().is_visible() => {
+                    self.wardrobe.select(&action, index, random);
+                }
+                Event::Dress(save) if self.wardrobe.panel.window().is_visible() => {
+                    if save {
+                        let updated = Config {
+                            look: self.wardrobe.look,
+                            favorites: self.wardrobe.favorites.clone(),
+                            ..self.config.clone()
+                        };
+                        if let Err(e) = self.store.save(updated.clone()) {
+                            window::error(&format!("保存穿搭失败：{e}"));
+                            continue;
+                        }
+                        self.config = updated;
+                        self.pet.dress(self.config.look);
+                    }
+                    let _ = self.wardrobe.panel.hide();
+                    self.next_idle = t + 8.;
                 }
                 Event::Finish(save) if self.settings.window().is_visible() => {
                     if save {
@@ -482,10 +593,9 @@ impl App {
             .update(self.config.music && self.voice.is_none(), self.pet.activity);
         let Some(cursor) = cursor else { return };
         let free = !self.pet.voice.busy()
-            && !self.settings.window().is_visible()
+            && !self.editing()
             && self.press.is_none()
             && self.pet.activity == Activity::Idle;
-        let walking = self.walk.active(t, free && self.config.roam, random);
         let dpi = w.scale_factor() as f32;
         let size = w.inner_size();
         let Some(mut pos) = window::position(w) else {
@@ -495,12 +605,66 @@ impl App {
             pos = window::place(w, Some(pos), self.config.scale).unwrap_or(pos);
             self.next_check = t + 5.;
         }
-        let (mut x, y) = pos;
+        let (mut x, mut y) = pos;
         let width = size.width as i32;
         let height = size.height as i32;
         let Some(area) = window::work_area((x + width / 2, y + height / 2)) else {
             return;
         };
+        let mut chasing = 0;
+        match &self.interaction {
+            Some(Interaction::Perch(ledge)) => {
+                if let Some(seat) = ledge.seat(w) {
+                    (x, y) = seat;
+                } else {
+                    self.interaction = None;
+                    self.pet.activity = Activity::Idle;
+                    self.walk.defer(t);
+                }
+            }
+            Some(Interaction::Drop { start, origin }) => {
+                let floor = area.bottom - height;
+                y = crate::motion::drop_y(*origin, floor, t - start, dpi as f64);
+                if y == floor {
+                    self.interaction = None;
+                    self.pet.activity = Activity::Rest(Stance::Sit);
+                }
+            }
+            Some(Interaction::Follow(end)) if t < *end && free => {
+                let next = crate::motion::chase(x, cursor.0 - width / 2, width, dt, dpi as f64);
+                let left = area.left - width / 4;
+                let right = area.right - 3 * width / 4;
+                if left < right {
+                    let next = next.clamp(left.min(x), right.max(x));
+                    chasing = (next - x).signum() as i8;
+                    x = next;
+                }
+            }
+            Some(Interaction::Follow(_)) => self.interaction = None,
+            None => (),
+        }
+        if (x, y) != pos {
+            window::move_to(w, (x, y));
+        }
+        let near = (cursor.0 - x - width / 2).abs() < width / 2
+            && (cursor.1 - y - height * 4 / 5).abs() < height / 4;
+        let moved = self.last_cursor.replace(cursor) != Some(cursor);
+        if self.pet.activity != Activity::Idle || self.pet.voice.busy() || self.editing() {
+            self.quiet_since = t;
+        }
+        if self.pet.dozing && moved && near && free {
+            self.quiet_since = t;
+            self.next_idle = t + 8.;
+            self.walk.defer(t);
+            self.speak(ui, t, Some("嗯？你回来啦！"));
+        }
+        let bottom = area.bottom - y - height;
+        if self.press.is_none() {
+            (self.pet.rest, self.pet.dozing) =
+                crate::motion::rest(t - self.quiet_since, bottom as f32 <= 8. * dpi);
+        }
+        let awake = free && self.pet.rest.is_none();
+        let walking = self.walk.active(t, awake && self.config.roam, random);
         if walking {
             let next = self.walk.step(
                 t,
@@ -514,7 +678,7 @@ impl App {
                 window::move_to(w, (x, y));
             }
         }
-        if free && !walking && !self.pet.clicking(t) && t >= self.next_idle {
+        if awake && !walking && !self.pet.clicking(t) && t >= self.next_idle {
             self.pet.idle(t, random());
             self.next_idle = t + 9. + (random() % 7) as f64;
             if self.pet.idle == "talk" {
@@ -534,7 +698,18 @@ impl App {
             .as_ref()
             .and_then(|p| p.drag)
             .map(|start| (t - start) as f32);
-        let hit = self.pet.render(ui, t, drag, walking, gaps, local);
+        let hit = self.pet.render(
+            ui,
+            t,
+            drag,
+            if walking {
+                self.walk.direction()
+            } else {
+                chasing
+            },
+            gaps,
+            local,
+        );
         let interactive = self.press.is_some() || hit;
         if interactive != self.interactive && w.set_cursor_hittest(interactive).is_ok() {
             self.interactive = interactive;

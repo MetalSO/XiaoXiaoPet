@@ -1,0 +1,169 @@
+import { Slider } from "std-widgets.slint";
+
+export struct Choice {
+    photo: image,
+    caption: string,
+    active: bool,
+    swatch: color,
+}
+
+component Label inherits Text {
+    color: #24334c;
+    vertical-alignment: center;
+    font-size: 14px;
+}
+
+component Action inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    in property <bool> primary;
+    callback clicked;
+    border-radius: 8px;
+    background: primary ? (tap.has-hover ? #1c50bb : #2860d5)
+              : active ? #e0ecff : tap.has-hover ? #eef4ff : white;
+    border-color: primary || active ? transparent : #dce3ef;
+    border-width: 1px;
+    Label {
+        text: root.label;
+        font-weight: root.primary || root.active ? 600 : 400;
+        color: root.primary ? white : root.active ? #204eb0 : #344563;
+        horizontal-alignment: center;
+    }
+    tap := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {root.clicked();}
+    }
+}
+
+export component WardrobeWindow inherits Window {
+    title: "笑笑桌宠 · 衣柜";
+    icon: @image-url("../assets/icons/tray.png");
+    background: #f5f7fb;
+    always-on-top: true;
+    width: 752px;
+    height: 558px;
+    default-font-family: "Microsoft YaHei UI";
+    in property <image> photo;
+    in property <[Choice]> choices;
+    in property <int> tab;
+    in property <int> pose;
+    in property <string> expression;
+    in property <string> outfit;
+    in property <bool> saved;
+    in property <int> count;
+    in property <color> dye;
+    callback select(string,int);
+    callback finish(bool);
+
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.finish(false); return accept; }
+            return reject;
+        }
+
+        Rectangle {
+            x: 20px; y: 20px; width: 252px; height: 450px;
+            background: @linear-gradient(155deg, #dceaff, #ecf1ff 62%, #dfe6f6);
+            border-color: #d6e2f6; border-width: 1px; border-radius: 16px;
+            Label { x: 16px; y: 14px; height: 26px; text: root.outfit; font-weight: 700; font-size: 17px; }
+            Action {
+                x: 158px; y: 14px; width: 80px; height: 28px;
+                label: root.expression + " ›";
+                clicked => { root.select("face",0); }
+            }
+            Rectangle {
+                x: 126px - self.width / 2; y: 373px;
+                width: root.pose == 3 ? 202px : 110px;
+                height: 8px; border-radius: 4px; background: #8599be36;
+            }
+            Image {
+                x: 10px; y: 52px; width: 232px; height: 326px;
+                source: root.photo; image-fit: contain;
+                vertical-alignment: bottom;
+            }
+            HorizontalLayout {
+                x: 10px; y: 400px; width: 232px; height: 36px; spacing: 3px;
+                for name[i] in ["正面","侧身","盘坐","侧躺"]: Action {
+                    label: name; active: root.pose == i;
+                    clicked => { root.select("pose",i); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            x: 292px; y: 20px; width: 440px; height: 38px; spacing: 8px;
+            for name[i] in ["服装","配饰","发色","收藏 " + root.count]: Action {
+                label: name; primary: root.tab == i;
+                clicked => { root.select("tab",i); }
+            }
+        }
+        for choice[i] in root.choices : Rectangle {
+            x: 292px + mod(i,4) * 112px; y: 72px + floor(i / 4) * 136px;
+            width: 104px; height: 126px;
+            border-radius: 12px; border-width: choice.active ? 2px : 1px;
+            background: choice.active ? #ebf2ff : card.has-hover ? #f3f7ff : white;
+            border-color: choice.active ? #2860d5 : card.has-hover ? #8badea : #dfe5ee;
+            if root.tab != 2 : Image {
+                x: 10px; y: 8px; width: 84px; height: 84px;
+                source: choice.photo; image-fit: contain;
+            }
+            if root.tab == 2 : Rectangle {
+                y: 19px; height: 60px; width: 60px; border-radius: 30px;
+                background: choice.swatch;
+            }
+            Label {
+                y: 93px; height: 25px; text: choice.caption;
+                horizontal-alignment: center; font-size: 13px;
+                color: choice.active ? #184bb7 : #344563;
+                font-weight: choice.active ? 700 : 400;
+            }
+            if choice.active : Rectangle {
+                x: 78px; y: 6px; width: 20px; height: 20px; border-radius: 10px; background: #2860d5;
+                Label { text: "✓"; font-family: "Segoe UI Symbol"; color: white; horizontal-alignment: center; }
+            }
+            card := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {root.select("item",i);}
+            }
+        }
+        if root.tab == 1 : Label {
+            x: 404px; y: 350px; width: 328px; height: 110px;
+            text: "头饰、眼镜和颈饰可以一起佩戴。\n再点一次就能取下。";
+            horizontal-alignment: center; color: #61708a;
+        }
+        if root.tab == 2 : Rectangle {
+            x: 292px; y: 344px; width: 440px; height: 126px;
+            border-radius: 12px; background: white;
+            Label { x: 14px; y: 10px; height: 26px; text: "自定义发色"; font-weight: 600; }
+            Rectangle { x: 18px; y: 48px; width: 56px; height: 56px; border-radius: 28px; background: root.dye; }
+            for channel[i] in [root.dye.red,root.dye.green,root.dye.blue] : HorizontalLayout {
+                x: 108px; y: 12px + i * 36px; width: 320px; height: 30px; spacing: 8px;
+                Label { text: ["红","绿","蓝"][i]; }
+                Slider {
+                    minimum: 0; maximum: 255; step: 1; value: channel;
+                    changed(v) => { root.select("rgb",i*256 + round(v)); }
+                }
+                Label { width: 32px; text: channel; horizontal-alignment: center; }
+            }
+        }
+        if root.tab == 3 && root.count == 0 : Label {
+            x: 292px; y: 170px; width: 440px; height: 160px;
+            text: "还没有收藏的穿搭\n搭配好后，点击下方「收藏穿搭」即可保存。";
+            color: #61708a; horizontal-alignment: center;
+        }
+        Rectangle { x: 20px; y: 490px; width: 712px; height: 1px; background: #dce3ee; }
+        HorizontalLayout {
+            x: 20px; y: 506px; width: 712px; height: 36px; spacing: 10px;
+            Action { width: 96px; label: "随机搭配"; clicked => {root.select("random",0);} }
+            Action { width: 96px; label: "恢复默认"; clicked => {root.select("reset",0);} }
+            Action {
+                width: 108px; label: root.saved ? "取消收藏" : root.count >= 12 ? "收藏已满" : "收藏穿搭";
+                clicked => {root.select("favorite",0);}
+            }
+            Rectangle {}
+            Action { width: 82px; label: "取消"; clicked => {root.finish(false);} }
+            Action { width: 98px; label: "穿上"; primary: true; clicked => {root.finish(true);} }
+        }
+    }
+}

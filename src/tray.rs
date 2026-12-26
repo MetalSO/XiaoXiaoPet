@@ -43,6 +43,7 @@ impl Tray {
         )?;
         let menu = Menu::with_items(&[
             &toggle,
+            &item("wardrobe", "衣柜…"),
             &voice,
             &item("settings", "设置…"),
             &item("reset", "重置位置"),
@@ -56,6 +57,29 @@ impl Tray {
             .with_tooltip("笑笑桌宠")
             .build()?;
         let popup = Menu::with_items(&[
+            &item("wardrobe", "衣柜…"),
+            &Submenu::with_items(
+                "姿势",
+                true,
+                &[
+                    &item("auto", "自由活动"),
+                    &item("stand", "正面站立"),
+                    &item("side", "侧身"),
+                    &item("sit", "盘腿坐下"),
+                    &item("lie", "侧躺撑头"),
+                    &item("sleep", "躺下睡觉"),
+                ],
+            )?,
+            &Submenu::with_items(
+                "桌面互动",
+                true,
+                &[
+                    &item("follow", "追鼠标（10 秒）"),
+                    &item("fall", "落到任务栏"),
+                    &item("perch", "坐到窗口上沿"),
+                ],
+            )?,
+            &PredefinedMenuItem::separator(),
             &item("eat", "吃饭"),
             &item("bath", "洗澡"),
             &item("swim", "游泳"),

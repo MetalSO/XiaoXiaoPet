@@ -29,6 +29,27 @@ fn seams(y: i32) -> (i32, i32) {
 }
 
 impl Dance {
+    // The original arm seams only match the striped shirt. For a dressed
+    // figure keep sleeves intact while performing the same sway and steps.
+    pub fn dressed(pic: RgbaImage) -> Self {
+        let mut body = RgbaImage::new(290, HEIGHT);
+        let fit = image::DynamicImage::ImageRgba8(pic).resize(
+            290,
+            HEIGHT,
+            image::imageops::FilterType::Triangle,
+        );
+        image::imageops::overlay(
+            &mut body,
+            &fit,
+            (290 - fit.width()) as i64 / 2,
+            (HEIGHT - fit.height()) as i64,
+        );
+        Self {
+            body,
+            arms: [RgbaImage::default(), RgbaImage::default()],
+            mask: GrayImage::new(WIDTH, HEIGHT),
+        }
+    }
     pub fn new() -> Self {
         let mut body = image::load_from_memory(super::idle_png())
             .unwrap()
@@ -107,6 +128,9 @@ impl Dance {
             }
         }
         for (i, arm) in self.arms.iter().enumerate() {
+            if arm.width() == 0 {
+                continue;
+            }
             let sign = if i == 0 { 1. } else { -1. };
             let accent = if (4.0..8.0).contains(&beat) {
                 0.42 * phase.sin().abs()

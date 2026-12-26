@@ -7,6 +7,8 @@ use std::{
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
+    pub look: crate::pet::style::Look,
+    pub favorites: Vec<crate::pet::style::Look>,
     pub scale: f64,
     pub bubble_text: String,
     pub bubble_size: i32,
@@ -23,6 +25,8 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            look: Default::default(),
+            favorites: Vec::new(),
             scale: crate::pet::default_scale(),
             bubble_text: String::new(),
             bubble_size: 100,
@@ -66,6 +70,11 @@ fn parse(data: &str, dpi: f64) -> serde_json::Result<Config> {
         });
     }
     config.scale = zoom(config.scale);
+    config.look.validate();
+    config.favorites.truncate(12);
+    for look in &mut config.favorites {
+        look.validate();
+    }
     config.bubble_size = config.bubble_size.clamp(80, 120);
     for index in [&mut config.bubble_color, &mut config.font_color] {
         if !(0..6).contains(index) {
@@ -245,6 +254,26 @@ mod tests {
         fs::remove_dir(dir).unwrap();
     }
 
+    #[test]
+    fn wardrobe_defaults_and_bounds() {
+        let c=parse(r#"{"look":{"outfit":11,"glasses":10,"neck":2,"hat":4,"hair":123456},"favorites":[{"outfit":12,"hair":16777216}]}"#,1.).unwrap();
+        assert_eq!(
+            c.look,
+            crate::pet::style::Look {
+                outfit: 11,
+                hat: 4,
+                glasses: 0,
+                neck: 2,
+                hair: 123456
+            }
+        );
+        assert_eq!(c.favorites, vec![crate::pet::style::Look::default()]);
+        assert_eq!(parse(&serde_json::to_string(&c).unwrap(), 1.).unwrap(), c);
+        assert_eq!(
+            parse(r#"{"scale":1.1}"#, 1.).unwrap().look,
+            Default::default()
+        );
+    }
     #[test]
     fn limits() {
         let c = parse(r#"{"bubbleSize":150,"bubbleColor":6,"fontColor":-1}"#, 1.).unwrap();

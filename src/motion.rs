@@ -1,4 +1,27 @@
+use crate::pet::style::Stance;
 use crate::window::Point;
+
+pub fn drop_y(origin: i32, floor: i32, elapsed: f64, dpi: f64) -> i32 {
+    floor.min(origin.saturating_add((980. * dpi * elapsed.powi(2)).round() as i32))
+}
+pub fn chase(x: i32, target: i32, width: i32, dt: f64, dpi: f64) -> i32 {
+    let gap = target - x;
+    let step = (dt * 240. * dpi).round() as i32;
+    x + gap.signum() * (gap.abs() - width / 4).clamp(0, step)
+}
+
+// A short rest interleaves with roaming. Only prolonged inactivity leads to
+// a nap. The next cycle starts independently of timer frequency.
+pub fn rest(seconds: f64, bottom: bool) -> (Option<Stance>, bool) {
+    let age = seconds % 150.;
+    if age >= 90. {
+        (Some(Stance::Lie), age >= 110.)
+    } else if age >= 68. || (bottom && (5.0..25.).contains(&age)) {
+        (Some(Stance::Sit), false)
+    } else {
+        (None, false)
+    }
+}
 
 // Keep the centre of the feet fixed across fractional DPI and zoom changes.
 pub fn resized_origin((x, y): Point, dpi: f64, old: f64, new: f64) -> Point {
@@ -26,6 +49,9 @@ impl Default for Walk {
 }
 
 impl Walk {
+    pub fn direction(&self) -> i8 {
+        self.direction as i8
+    }
     pub fn defer(&mut self, now: f64) {
         self.start = now + 30.;
         self.remainder = 0.;
@@ -71,6 +97,24 @@ impl Walk {
 mod tests {
     use super::*;
 
+    #[test]
+    fn rest_schedule_and_wake() {
+        assert_eq!(rest(7., true), (Some(Stance::Sit), false));
+        assert_eq!(rest(7., false), (None, false));
+        assert_eq!(rest(70., false), (Some(Stance::Sit), false));
+        assert_eq!(rest(95., false), (Some(Stance::Lie), false));
+        assert_eq!(rest(120., true), (Some(Stance::Lie), true));
+        assert_eq!(rest(150., true), (None, false));
+    }
+    #[test]
+    fn fall_stops_at_floor_and_chase_leaves_room_for_cursor() {
+        assert_eq!(drop_y(-250, 400, 0., 2.), -250);
+        assert_eq!(drop_y(-250, 400, 0.5, 2.), 240);
+        assert_eq!(drop_y(-250, 400, 1., 2.), 400);
+        assert_eq!(chase(-900, -930, 360, 0.1, 1.), -900);
+        assert_eq!(chase(-900, -1000, 360, 0.1, 1.), -910);
+        assert_eq!(chase(-900, 0, 360, 0.1, 1.5), -864);
+    }
     #[test]
     fn zoom_round_trip_on_secondary_monitor() {
         let origin = (-1024, -320);

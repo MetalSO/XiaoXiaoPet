@@ -58,6 +58,56 @@ fn monitor_info(p: Point) -> Option<(RECT, HMONITOR)> {
 pub fn work_area(p: Point) -> Option<RECT> {
     monitor_info(p).map(|(area, _)| area)
 }
+
+pub struct Ledge(HWND);
+impl Ledge {
+    // Only the geometry of a normal, visible top-level window is needed.
+    pub fn find(w: &Window) -> Option<Self> {
+        unsafe {
+            let mut handle = GetTopWindow(std::ptr::null_mut());
+            for _ in 0..256 {
+                if handle.is_null() {
+                    break;
+                }
+                let ledge = Self(handle);
+                if handle != hwnd(w) && ledge.seat(w).is_some() {
+                    return Some(ledge);
+                }
+                handle = GetWindow(handle, GW_HWNDNEXT);
+            }
+        }
+        None
+    }
+    pub fn seat(&self, w: &Window) -> Option<Point> {
+        let mut rect = RECT::default();
+        let mut process = 0;
+        unsafe {
+            GetWindowThreadProcessId(self.0, &mut process);
+            if process == std::process::id()
+                || IsWindowVisible(self.0) == 0
+                || IsIconic(self.0) != 0
+                || GetWindowLongW(self.0, GWL_STYLE) as u32 & WS_CAPTION != WS_CAPTION
+                || GetWindowRect(self.0, &mut rect) == 0
+            {
+                return None;
+            }
+        }
+        let size = w.inner_size();
+        let (width, height) = (size.width as i32, size.height as i32);
+        let center = (rect.left + rect.right) / 2;
+        let area = work_area(position(w).map(|(x, y)| (x + width / 2, y + height / 2))?)?;
+        let top = rect.top - height + (18. * w.scale_factor()).round() as i32;
+        if rect.right - rect.left < width / 2
+            || center < area.left + width / 4
+            || center > area.right - width / 4
+            || top + height / 2 < area.top
+            || rect.top >= area.bottom - 40
+        {
+            return None;
+        }
+        Some((center - width / 2, top))
+    }
+}
 fn clamp(origin: i32, end: i32, offset: i32, pad: i32, value: i32) -> i32 {
     let min = origin + pad - offset;
     value.clamp(min, (end - pad - offset).max(min))
